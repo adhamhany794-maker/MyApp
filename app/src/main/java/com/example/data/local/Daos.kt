@@ -82,6 +82,30 @@ interface ContactDao {
 }
 
 @Dao
+interface RepeatCallerRuleDao {
+    @Query("SELECT * FROM repeat_caller_rules ORDER BY name ASC")
+    fun observeAll(): Flow<List<RepeatCallerRuleEntity>>
+
+    @Query("SELECT * FROM repeat_caller_rules ORDER BY name ASC")
+    suspend fun getAllOnce(): List<RepeatCallerRuleEntity>
+
+    @Query("SELECT COUNT(*) FROM repeat_caller_rules")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: RepeatCallerRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(items: List<RepeatCallerRuleEntity>)
+
+    @Query("DELETE FROM repeat_caller_rules WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM repeat_caller_rules")
+    suspend fun clearAll()
+}
+
+@Dao
 interface ActivityEventDao {
     @Query("SELECT * FROM activity_events ORDER BY timestampMillis DESC")
     fun observeAll(): Flow<List<ActivityEventEntity>>

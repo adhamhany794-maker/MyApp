@@ -52,6 +52,17 @@ data class ContactEntity(
     val systemContactId: String = ""
 )
 
+@Entity(tableName = "repeat_caller_rules")
+data class RepeatCallerRuleEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val phoneNumber: String,
+    val requiredCalls: Int,
+    val windowMinutes: Int,
+    val isEnabled: Boolean = true,
+    val systemContactId: String = ""
+)
+
 @Entity(tableName = "activity_events")
 data class ActivityEventEntity(
     @PrimaryKey val id: String,

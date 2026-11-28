@@ -97,6 +97,32 @@ data class PriorityContact(
     val systemContactId: String = ""
 )
 
+data class RepeatCallsConfig(
+    val isEnabled: Boolean = false,
+    val requiredCalls: Int = 2,
+    val windowMinutes: Int = 15
+)
+
+data class RepeatCallerRule(
+    val id: String,
+    val name: String,
+    val phoneNumber: String,
+    val requiredCalls: Int,
+    val windowMinutes: Int,
+    val isEnabled: Boolean = true,
+    val systemContactId: String = ""
+)
+
+data class RepeatCallEvaluation(
+    val isAllowed: Boolean,
+    val currentCallCount: Int,
+    val requiredCalls: Int,
+    val windowMinutes: Int,
+    val matchedRuleName: String? = null,
+    val isPerPersonRule: Boolean = false,
+    val explanation: String = ""
+)
+
 data class EmergencyBypassOutcome(
     val matchedContact: PriorityContact?,
     val isEmergency: Boolean,

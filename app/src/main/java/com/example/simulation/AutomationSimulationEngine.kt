@@ -280,6 +280,10 @@ class AutomationSimulationEngine {
                 isAllowed = true
                 reason = "Emergency contacts always get through — ${interruptionType.displayName} from $displayName bypassed ${activeProfile.name} (${activeProfile.soundMode.displayName})."
             }
+            interruptionType == InterruptionType.REPEAT_CALLER -> {
+                isAllowed = true
+                reason = "Repeat calls bypass active profile — repeated calls from $displayName allowed through ${activeProfile.name}."
+            }
             isSoundNormal -> {
                 isAllowed = true
                 reason = "${activeProfile.name} uses Sound mode, so interruptions from $displayName are allowed."

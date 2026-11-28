@@ -14,6 +14,9 @@ import com.example.models.ContactPriority
 import com.example.models.EmergencyBypassOutcome
 import com.example.models.InterruptionType
 import com.example.models.PriorityContact
+import com.example.models.RepeatCallEvaluation
+import com.example.models.RepeatCallerRule
+import com.example.models.RepeatCallsConfig
 import com.example.models.SoundMode
 import com.example.simulation.PhoneControlManager
 
@@ -527,5 +530,132 @@ class EmergencyBypassController(
             interruptionFilter = saved.previousInterruptionFilter
         )
         return result.success
+    }
+}
+
+class RepeatCallTracker(
+    private val clock: () -> Long = { System.currentTimeMillis() }
+) {
+    private val history = mutableMapOf<String, MutableList<Long>>()
+
+    @Synchronized
+    fun recordAndEvaluate(
+        rawPhoneNumber: String,
+        requiredCalls: Int,
+        windowMinutes: Int,
+        timestampMillis: Long = clock()
+    ): RepeatCallEvaluation {
+        val normalized = EmergencyPhoneNumberUtils.normalizePhoneNumber(rawPhoneNumber)
+        if (normalized.isBlank() || requiredCalls <= 0 || windowMinutes <= 0) {
+            return RepeatCallEvaluation(
+                isAllowed = false,
+                currentCallCount = 0,
+                requiredCalls = requiredCalls.coerceAtLeast(1),
+                windowMinutes = windowMinutes.coerceAtLeast(1),
+                explanation = "Invalid phone number or parameters."
+            )
+        }
+
+        val windowMillis = windowMinutes * 60 * 1000L
+        val cutoff = timestampMillis - windowMillis
+
+        val entryKey = history.keys.firstOrNull { EmergencyPhoneNumberUtils.numbersMatch(it, normalized) } ?: normalized
+        val timestamps = history.getOrPut(entryKey) { mutableListOf() }
+
+        // Remove calls that occurred outside the sliding window
+        timestamps.removeAll { it < cutoff }
+
+        // Record the new incoming call
+        timestamps.add(timestampMillis)
+
+        val count = timestamps.size
+        val allowed = count >= requiredCalls
+
+        return RepeatCallEvaluation(
+            isAllowed = allowed,
+            currentCallCount = count,
+            requiredCalls = requiredCalls,
+            windowMinutes = windowMinutes,
+            explanation = if (allowed) {
+                "Reached $count calls (required: $requiredCalls) within $windowMinutes minutes."
+            } else {
+                "Call $count of $requiredCalls within $windowMinutes minutes."
+            }
+        )
+    }
+
+    @Synchronized
+    fun getCallCount(rawPhoneNumber: String, windowMinutes: Int, timestampMillis: Long = clock()): Int {
+        val normalized = EmergencyPhoneNumberUtils.normalizePhoneNumber(rawPhoneNumber)
+        if (normalized.isBlank()) return 0
+        val entryKey = history.keys.firstOrNull { EmergencyPhoneNumberUtils.numbersMatch(it, normalized) } ?: return 0
+        val cutoff = timestampMillis - (windowMinutes * 60 * 1000L)
+        return history[entryKey]?.count { it >= cutoff } ?: 0
+    }
+
+    @Synchronized
+    fun clear() {
+        history.clear()
+    }
+}
+
+object RepeatCallPolicyResolver {
+    fun resolveAndEvaluate(
+        rawPhoneNumber: String,
+        repeatCallsConfig: RepeatCallsConfig,
+        repeatCallerRules: List<RepeatCallerRule>,
+        tracker: RepeatCallTracker,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): RepeatCallEvaluation {
+        val normalized = EmergencyPhoneNumberUtils.normalizePhoneNumber(rawPhoneNumber)
+        if (normalized.isBlank()) {
+            return RepeatCallEvaluation(
+                isAllowed = false,
+                currentCallCount = 0,
+                requiredCalls = 2,
+                windowMinutes = 15,
+                explanation = "Empty phone number."
+            )
+        }
+
+        // 1. Check custom per-person rules first
+        val matchingRule = repeatCallerRules.firstOrNull { rule ->
+            rule.isEnabled && EmergencyPhoneNumberUtils.numbersMatch(rule.phoneNumber, normalized)
+        }
+
+        if (matchingRule != null) {
+            val eval = tracker.recordAndEvaluate(
+                rawPhoneNumber = normalized,
+                requiredCalls = matchingRule.requiredCalls,
+                windowMinutes = matchingRule.windowMinutes,
+                timestampMillis = timestampMillis
+            )
+            return eval.copy(
+                matchedRuleName = matchingRule.name,
+                isPerPersonRule = true
+            )
+        }
+
+        // 2. Fall back to global setting
+        if (repeatCallsConfig.isEnabled) {
+            val eval = tracker.recordAndEvaluate(
+                rawPhoneNumber = normalized,
+                requiredCalls = repeatCallsConfig.requiredCalls,
+                windowMinutes = repeatCallsConfig.windowMinutes,
+                timestampMillis = timestampMillis
+            )
+            return eval.copy(
+                matchedRuleName = null,
+                isPerPersonRule = false
+            )
+        }
+
+        return RepeatCallEvaluation(
+            isAllowed = false,
+            currentCallCount = 0,
+            requiredCalls = repeatCallsConfig.requiredCalls,
+            windowMinutes = repeatCallsConfig.windowMinutes,
+            explanation = "Repeat calls feature is disabled."
+        )
     }
 }

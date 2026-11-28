@@ -12,6 +12,7 @@ import com.example.models.AppLanguage
 import com.example.models.ConflictResolutionPolicy
 import com.example.models.DayFilter
 import com.example.models.PhoneSnapshot
+import com.example.models.RepeatCallsConfig
 import com.example.models.SimulatedActivity
 import com.example.models.SimulatedLocation
 import com.example.models.SimulationContextState
@@ -38,7 +39,12 @@ data class AppPreferences(
         soundMode = SoundMode.SOUND,
         isAutomationPaused = false
     ),
-    val simulatedContext: SimulationContextState = SimulationContextState()
+    val simulatedContext: SimulationContextState = SimulationContextState(),
+    val repeatCallsConfig: RepeatCallsConfig = RepeatCallsConfig(
+        isEnabled = false,
+        requiredCalls = 2,
+        windowMinutes = 15
+    )
 )
 
 class PreferencesManager(private val context: Context) {
@@ -66,6 +72,10 @@ class PreferencesManager(private val context: Context) {
         val SIM_CUSTOM_LOCATION = stringPreferencesKey("sim_custom_location")
         val SIM_ACTIVITY = stringPreferencesKey("sim_activity")
         val SIM_CUSTOM_ACTIVITY = stringPreferencesKey("sim_custom_activity")
+
+        val REPEAT_CALLS_ENABLED = booleanPreferencesKey("repeat_calls_enabled")
+        val REPEAT_CALLS_COUNT = intPreferencesKey("repeat_calls_count")
+        val REPEAT_CALLS_WINDOW_MINUTES = intPreferencesKey("repeat_calls_window_minutes")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -93,8 +103,21 @@ class PreferencesManager(private val context: Context) {
                 customLocationName = prefs[Keys.SIM_CUSTOM_LOCATION] ?: "Downtown Study Cafe",
                 activity = enumOrDefault(prefs[Keys.SIM_ACTIVITY], SimulatedActivity.PERSONAL_TIME),
                 customActivityName = prefs[Keys.SIM_CUSTOM_ACTIVITY] ?: "Reading"
+            ),
+            repeatCallsConfig = RepeatCallsConfig(
+                isEnabled = prefs[Keys.REPEAT_CALLS_ENABLED] ?: false,
+                requiredCalls = prefs[Keys.REPEAT_CALLS_COUNT] ?: 2,
+                windowMinutes = prefs[Keys.REPEAT_CALLS_WINDOW_MINUTES] ?: 15
             )
         )
+    }
+
+    suspend fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REPEAT_CALLS_ENABLED] = isEnabled
+            prefs[Keys.REPEAT_CALLS_COUNT] = requiredCalls
+            prefs[Keys.REPEAT_CALLS_WINDOW_MINUTES] = windowMinutes
+        }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {

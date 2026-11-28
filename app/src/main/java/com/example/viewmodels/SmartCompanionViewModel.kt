@@ -10,12 +10,16 @@ import com.example.assistant.AssistantStateSnapshot
 import com.example.assistant.CompanionAssistantEngine
 import com.example.assistant.LocalDemoAssistantEngine
 import com.example.assistant.RoutineTimeParser
+import android.net.Uri
 import com.example.automation.EmergencyBypassBackupStore
 import com.example.automation.EmergencyBypassController
 import com.example.automation.EmergencyPhoneNumberUtils
 import com.example.automation.InMemoryEmergencyBypassBackupStore
 import com.example.automation.InMemoryRoutineStateBackupStore
 import com.example.automation.NoOpRoutineAlarmScheduler
+import com.example.automation.PhoneContactPickerResolver
+import com.example.automation.RepeatCallPolicyResolver
+import com.example.automation.RepeatCallTracker
 import com.example.automation.RoutineAlarmCalculator
 import com.example.automation.RoutineAlarmSchedulerGateway
 import com.example.automation.RoutinePhoneController
@@ -38,6 +42,9 @@ import com.example.models.InterruptionDecision
 import com.example.models.InterruptionType
 import com.example.models.NotificationStat
 import com.example.models.PriorityContact
+import com.example.models.RepeatCallEvaluation
+import com.example.models.RepeatCallerRule
+import com.example.models.RepeatCallsConfig
 import com.example.models.RoutineLogEntry
 import com.example.models.RoutineLogEventType
 import com.example.models.RoutineProposal
@@ -70,6 +77,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -2234,6 +2242,37 @@ class SmartCompanionViewModel(
 
     fun setConflictPolicy(policy: ConflictResolutionPolicy) {
         viewModelScope.launch { repository.setConflictPolicy(policy) }
+    }
+
+    fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int) {
+        viewModelScope.launch {
+            repository.setRepeatCallsConfig(isEnabled, requiredCalls, windowMinutes)
+            showBanner(if (isArabic()) "تم تحديث إعدادات المكالمات المتكررة" else "Updated repeat calls settings")
+        }
+    }
+
+    fun saveRepeatCallerRule(name: String, phoneNumber: String, requiredCalls: Int, windowMinutes: Int, systemContactId: String = "") {
+        viewModelScope.launch {
+            val cleanName = name.trim().ifBlank { phoneNumber.trim() }
+            val rule = RepeatCallerRule(
+                id = "rule_${UUID.randomUUID().toString().take(8)}",
+                name = cleanName,
+                phoneNumber = phoneNumber,
+                requiredCalls = requiredCalls.coerceAtLeast(1),
+                windowMinutes = windowMinutes.coerceAtLeast(1),
+                isEnabled = true,
+                systemContactId = systemContactId
+            )
+            repository.upsertRepeatCallerRule(rule)
+            showBanner(if (isArabic()) "تم حفظ قاعدة المكالمات لـ '$cleanName'" else "Saved rule for '$cleanName'")
+        }
+    }
+
+    fun deleteRepeatCallerRule(id: String) {
+        viewModelScope.launch {
+            repository.deleteRepeatCallerRule(id)
+            showBanner(if (isArabic()) stringsFor(AppLanguage.ARABIC).repeatCallsDeletedMsg else stringsFor(AppLanguage.ENGLISH).repeatCallsDeletedMsg)
+        }
     }
 
     fun clearActivityHistory() {

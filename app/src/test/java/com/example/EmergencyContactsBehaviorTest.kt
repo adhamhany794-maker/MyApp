@@ -714,4 +714,130 @@ class EmergencyContactsBehaviorTest {
             context.deleteDatabase(dbName)
         }
     }
+
+    @Test
+    fun `repeat call tracker counts required calls within window and resets after window`() {
+        var currentTime = 1000L
+        val tracker = com.example.automation.RepeatCallTracker(clock = { currentTime })
+
+        // 1st call at t = 1000
+        val eval1 = tracker.recordAndEvaluate("01001234567", requiredCalls = 2, windowMinutes = 10)
+        assertFalse(eval1.isAllowed)
+        assertEquals(1, eval1.currentCallCount)
+
+        // 2nd call at t = 5000 (within 10 minutes = 600,000ms)
+        currentTime = 5000L
+        val eval2 = tracker.recordAndEvaluate("01001234567", requiredCalls = 2, windowMinutes = 10)
+        assertTrue(eval2.isAllowed)
+        assertEquals(2, eval2.currentCallCount)
+
+        // Reset test with window expiration: advance time by 15 minutes (> 10 mins window)
+        currentTime = 1000L + 15 * 60 * 1000L + 100L
+        val eval3 = tracker.recordAndEvaluate("01001234567", requiredCalls = 2, windowMinutes = 10)
+        assertFalse(eval3.isAllowed)
+        assertEquals(1, eval3.currentCallCount)
+    }
+
+    @Test
+    fun `different phone numbers do not add up to repeat call count`() {
+        val tracker = com.example.automation.RepeatCallTracker()
+        tracker.recordAndEvaluate("01001111111", requiredCalls = 2, windowMinutes = 10)
+        val eval = tracker.recordAndEvaluate("01002222222", requiredCalls = 2, windowMinutes = 10)
+        assertFalse(eval.isAllowed)
+        assertEquals(1, eval.currentCallCount)
+    }
+
+    @Test
+    fun `per person rule takes precedence over global setting`() {
+        val tracker = com.example.automation.RepeatCallTracker()
+        val globalConfig = com.example.models.RepeatCallsConfig(isEnabled = false, requiredCalls = 5, windowMinutes = 15)
+        val rules = listOf(
+            com.example.models.RepeatCallerRule(
+                id = "r1",
+                name = "Dad",
+                phoneNumber = "01098765432",
+                requiredCalls = 2,
+                windowMinutes = 10,
+                isEnabled = true
+            )
+        )
+
+        // First call from Dad should trigger per-person rule (required = 2)
+        val eval1 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "01098765432",
+            repeatCallsConfig = globalConfig,
+            repeatCallerRules = rules,
+            tracker = tracker
+        )
+        assertFalse(eval1.isAllowed)
+        assertTrue(eval1.isPerPersonRule)
+        assertEquals("Dad", eval1.matchedRuleName)
+
+        // Second call from Dad should be allowed
+        val eval2 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "01098765432",
+            repeatCallsConfig = globalConfig,
+            repeatCallerRules = rules,
+            tracker = tracker
+        )
+        assertTrue(eval2.isAllowed)
+        assertTrue(eval2.isPerPersonRule)
+    }
+
+    @Test
+    fun `room migration 7 to 8 creates repeat_caller_rules table`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_7_8_test.db"
+        context.deleteDatabase(dbName)
+
+        val openHelper = object : android.database.sqlite.SQLiteOpenHelper(context, dbName, null, 7) {
+            override fun onCreate(db: android.database.sqlite.SQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS priority_contacts (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        initials TEXT NOT NULL,
+                        relationship TEXT NOT NULL,
+                        priorityLevel TEXT NOT NULL,
+                        allowedInterruptionsJson TEXT NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        phoneNumber TEXT NOT NULL DEFAULT '',
+                        systemContactId TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+            }
+
+            override fun onUpgrade(db: android.database.sqlite.SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+
+        val writableDb = openHelper.writableDatabase
+        writableDb.close()
+
+        val frameworkSupportDb = androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory()
+            .create(
+                androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+                    .name(dbName)
+                    .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) = Unit
+                        override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                    })
+                    .build()
+            )
+            .writableDatabase
+
+        try {
+            com.example.data.local.AppDatabase.MIGRATION_7_8.migrate(frameworkSupportDb)
+
+            frameworkSupportDb.query(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='repeat_caller_rules'"
+            ).use { cursor ->
+                assertTrue("repeat_caller_rules table must be created", cursor.moveToFirst())
+            }
+        } finally {
+            frameworkSupportDb.close()
+            context.deleteDatabase(dbName)
+        }
+    }
 }

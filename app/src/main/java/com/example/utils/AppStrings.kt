@@ -319,6 +319,29 @@ abstract class AppStrings {
     abstract val notifAccessManageBtn: String
     abstract val normalCallerAutomaticLabel: String
 
+    // Repeat Calls
+    abstract val repeatCallsTitle: String
+    abstract val repeatCallsSubtitle: String
+    abstract val repeatCallsOffLabel: String
+    abstract val repeatCallsOnLabel: String
+    abstract val repeatCallsConfigSummary: (calls: Int, minutes: Int) -> String
+    abstract val repeatCallsCountLabel: String
+    abstract val repeatCallsWindowLabel: String
+    abstract val repeatCallsPerPersonTitle: String
+    abstract val repeatCallsAddPersonBtn: String
+    abstract val repeatCallsNoRulesMsg: String
+    abstract val repeatCallsRuleSummary: (calls: Int, minutes: Int) -> String
+    abstract val repeatCallsPermDialogTitle: String
+    abstract val repeatCallsPermDialogBody: String
+    abstract val repeatCallsPermAllowBtn: String
+    abstract val repeatCallsRoleDialogTitle: String
+    abstract val repeatCallsRoleDialogBody: String
+    abstract val repeatCallsRoleOpenBtn: String
+    abstract val repeatCallsBadge: (calls: Int) -> String
+    abstract val repeatCallsPerPersonDialogTitle: String
+    abstract val repeatCallsPerPersonDialogConfirm: String
+    abstract val repeatCallsDeletedMsg: String
+
     // Notification Intelligence
     abstract val notifSubtitle: String
     abstract val simulatedAlertsLabel: String
@@ -560,6 +583,7 @@ abstract class AppStrings {
         when (t) {
             InterruptionType.CALL -> "المكالمات"
             InterruptionType.MESSAGE -> "الرسائل"
+            InterruptionType.REPEAT_CALLER -> "المكالمات المتكررة"
         }
     } else t.displayName
 
@@ -1042,6 +1066,30 @@ private object EnglishAppStrings : AppStrings() {
     override val openNotifListenerSettingsBtn = "Open Notification Listener Settings"
     override val notifAccessManageBtn = "Notification Access (Backup)"
     override val normalCallerAutomaticLabel = "Normal Caller (Automatic)"
+
+    // Repeat Calls
+    override val repeatCallsTitle = "Repeat Calls"
+    override val repeatCallsSubtitle = "Let urgent calls ring through Do Not Disturb if the same number calls repeatedly."
+    override val repeatCallsOffLabel = "Off"
+    override val repeatCallsOnLabel = "Enabled"
+    override val repeatCallsConfigSummary: (Int, Int) -> String = { calls, mins -> "Allow after $calls calls within $mins minutes" }
+    override val repeatCallsCountLabel = "Call Count (N)"
+    override val repeatCallsWindowLabel = "Time Window (M minutes)"
+    override val repeatCallsPerPersonTitle = "Custom Per-Person Rules"
+    override val repeatCallsAddPersonBtn = "Add Contact Rule"
+    override val repeatCallsNoRulesMsg = "No per-person rules configured. All contacts follow the global repeat setting."
+    override val repeatCallsRuleSummary: (Int, Int) -> String = { calls, mins -> "$calls calls within $mins mins" }
+    override val repeatCallsPermDialogTitle = "Call Log Permission Required"
+    override val repeatCallsPermDialogBody = "To count incoming calls and temporarily lift Do Not Disturb on the Nth call, the app requires Call Log access. Explanation: هذا الإذن مطلوب للتعرف على تكرار رنين المكالمات للسماح بالوصول في الطوارئ."
+    override val repeatCallsPermAllowBtn = "Grant Call Log Access"
+    override val repeatCallsRoleDialogTitle = "Call Screening Service"
+    override val repeatCallsRoleDialogBody = "For instant repeat-call detection on Android 10+, enable Smart Companion as a call screening assistant."
+    override val repeatCallsRoleOpenBtn = "Configure Call Screening"
+    override val repeatCallsBadge: (Int) -> String = { calls -> "Rings on call #$calls" }
+    override val repeatCallsPerPersonDialogTitle = "Set Repeat Call Rule"
+    override val repeatCallsPerPersonDialogConfirm = "Save Rule"
+    override val repeatCallsDeletedMsg = "Deleted repeat call rule."
+
     override val notifSubtitle = "Synthetic demonstration data — does not read real OS notifications."
     override val simulatedAlertsLabel = "Simulated Alerts"
     override val importantLabel = "Important"
@@ -1494,6 +1542,30 @@ private object ArabicAppStrings : AppStrings() {
     override val openNotifListenerSettingsBtn = "فتح إعدادات الوصول للإشعارات"
     override val notifAccessManageBtn = "الوصول للإشعارات (احتياطي)"
     override val normalCallerAutomaticLabel = "متصل عادي (تلقائي)"
+
+    // Repeat Calls
+    override val repeatCallsTitle = "المكالمات المتكررة"
+    override val repeatCallsSubtitle = "السماح بالمكالمات العاجلة بالرنين وتجاوز عدم الإزعاج إذا اتصل نفس الرقم عدة مرات."
+    override val repeatCallsOffLabel = "معطل"
+    override val repeatCallsOnLabel = "مفعّل"
+    override val repeatCallsConfigSummary: (Int, Int) -> String = { calls, mins -> "السماح بعد $calls مكالمات خلال $mins دقيقة" }
+    override val repeatCallsCountLabel = "عدد المكالمات (N)"
+    override val repeatCallsWindowLabel = "النافذة الزمنية (M بالدقائق)"
+    override val repeatCallsPerPersonTitle = "قواعد مخصصة لأشخاص محددين"
+    override val repeatCallsAddPersonBtn = "إضافة قاعدة لجهة اتصال"
+    override val repeatCallsNoRulesMsg = "لا توجد قواعد مخصصة. يتبع الجميع الإعداد العام للمكالمات المتكررة."
+    override val repeatCallsRuleSummary: (Int, Int) -> String = { calls, mins -> "$calls مكالمات خلال $mins دقيقة" }
+    override val repeatCallsPermDialogTitle = "إذن سجل المكالمات مطلوب"
+    override val repeatCallsPermDialogBody = "لحساب المكالمات المتكررة ورفع وضع عدم الإزعاج تلقائياً عند المكالمة رقم N، يحتاج التطبيق إلى إذن سجل المكالمات لضمان عدم تفويت الطوارئ."
+    override val repeatCallsPermAllowBtn = "منح إذن سجل المكالمات"
+    override val repeatCallsRoleDialogTitle = "مساعد فحص المكالمات"
+    override val repeatCallsRoleDialogBody = "للكشف الفوري عن المكالمات المتكررة، يمكنك تفعيل التطبيق كمساعد فحص المكالمات في الهاتف."
+    override val repeatCallsRoleOpenBtn = "فتح إعدادات الفحص"
+    override val repeatCallsBadge: (Int) -> String = { calls -> "هيرن في الرنة رقم $calls" }
+    override val repeatCallsPerPersonDialogTitle = "تحديد قاعدة المكالمات المتكررة"
+    override val repeatCallsPerPersonDialogConfirm = "حفظ القاعدة"
+    override val repeatCallsDeletedMsg = "تم حذف قاعدة المكالمات المتكررة."
+
     override val notifSubtitle = "بيانات تجريبية محاكاة — لا يقرأ التطبيق إشعارات النظام الحقيقية."
     override val simulatedAlertsLabel = "تنبيهات محاكاة"
     override val importantLabel = "مهمة"

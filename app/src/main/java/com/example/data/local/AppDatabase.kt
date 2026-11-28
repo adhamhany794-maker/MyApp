@@ -12,18 +12,20 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProfileEntity::class,
         RoutineEntity::class,
         ContactEntity::class,
+        RepeatCallerRuleEntity::class,
         ActivityEventEntity::class,
         FocusSessionEntity::class,
         NotificationStatEntity::class,
         RoutineLogEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun profileDao(): ProfileDao
     abstract fun routineDao(): RoutineDao
     abstract fun contactDao(): ContactDao
+    abstract fun repeatCallerRuleDao(): RepeatCallerRuleDao
     abstract fun activityEventDao(): ActivityEventDao
     abstract fun focusSessionDao(): FocusSessionDao
     abstract fun notificationStatDao(): NotificationStatDao
@@ -98,6 +100,24 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS repeat_caller_rules (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        phoneNumber TEXT NOT NULL,
+                        requiredCalls INTEGER NOT NULL,
+                        windowMinutes INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        systemContactId TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -105,7 +125,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "smart_companion_demo.db"
                 )
-                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

@@ -41,7 +41,8 @@ enum class ContactPriority(val displayName: String, val rank: Int) {
 
 enum class InterruptionType(val displayName: String) {
     CALL("Calls"),
-    MESSAGE("Messages")
+    MESSAGE("Messages"),
+    REPEAT_CALLER("Repeat Callers")
 }
 
 enum class TriggerType(val displayName: String) {

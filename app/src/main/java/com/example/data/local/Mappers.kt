@@ -13,6 +13,7 @@ import com.example.models.NotificationCategory
 import com.example.models.NotificationStat
 import com.example.models.PriorityContact
 import com.example.models.ProfileIconKey
+import com.example.models.RepeatCallerRule
 import com.example.models.RoutineLogEntry
 import com.example.models.RoutineLogEventType
 import com.example.models.RuleAction
@@ -198,6 +199,30 @@ object EntityMappers {
             allowedInterruptionsJson = arr.toString(),
             isEnabled = isEnabled,
             phoneNumber = phoneNumber,
+            systemContactId = systemContactId
+        )
+    }
+
+    fun RepeatCallerRuleEntity.toDomain(): RepeatCallerRule {
+        return RepeatCallerRule(
+            id = id,
+            name = name,
+            phoneNumber = phoneNumber,
+            requiredCalls = requiredCalls,
+            windowMinutes = windowMinutes,
+            isEnabled = isEnabled,
+            systemContactId = systemContactId
+        )
+    }
+
+    fun RepeatCallerRule.toEntity(): RepeatCallerRuleEntity {
+        return RepeatCallerRuleEntity(
+            id = id,
+            name = name,
+            phoneNumber = phoneNumber,
+            requiredCalls = requiredCalls,
+            windowMinutes = windowMinutes,
+            isEnabled = isEnabled,
             systemContactId = systemContactId
         )
     }

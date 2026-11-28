@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.material.icons.rounded.Schedule
@@ -302,13 +305,18 @@ fun HomeDashboardScreen(
             }
         }
 
-        // 3. Single Emergency Contacts Section (pick from phone contacts only via "+")
+        // 3. Single Emergency Contacts Section (pick from phone contacts only via "+", collapsible with repeat calls setting)
         item {
+            var isContactsExpanded by remember { mutableStateOf(true) }
+            val repeatConfig = state.preferences.repeatCallsConfig
+
             CompanionCard(
                 modifier = Modifier.testTag("home_contacts_section")
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { isContactsExpanded = !isContactsExpanded },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -364,118 +372,178 @@ fun HomeDashboardScreen(
 
                     Spacer(Modifier.width(8.dp))
 
-                    FilledTonalIconButton(
-                        onClick = { startPickPhoneContactFlow() },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = StatusEmerald.copy(alpha = 0.18f),
-                            contentColor = StatusEmerald
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("choose_phone_contact_btn")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        FilledTonalIconButton(
+                            onClick = { startPickPhoneContactFlow() },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = StatusEmerald.copy(alpha = 0.18f),
+                                contentColor = StatusEmerald
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("choose_phone_contact_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = strings.chooseFromPhoneContactsBtn
+                            )
+                        }
                         Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = strings.chooseFromPhoneContactsBtn
+                            imageVector = if (isContactsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                if (isContactsExpanded) {
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Spacer(Modifier.height(12.dp))
 
-                // Backup Notification Access compact status
-                val notifAccessOn = state.phoneControl.hasNotificationListenerAccess
-                Surface(
-                    color = if (notifAccessOn) {
-                        StatusEmerald.copy(alpha = 0.09f)
-                    } else {
-                        StatusAmber.copy(alpha = 0.12f)
-                    },
-                    border = BorderStroke(
-                        1.dp,
-                        if (notifAccessOn) StatusEmerald.copy(alpha = 0.30f) else StatusAmber.copy(alpha = 0.45f)
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("contacts_notif_backup_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (notifAccessOn) Icons.Rounded.VerifiedUser else Icons.Rounded.WarningAmber,
-                                contentDescription = strings.screenNotificationAccess,
-                                tint = if (notifAccessOn) StatusEmerald else StatusAmber,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = if (notifAccessOn) strings.notifAccessActiveTitle else strings.notifAccessWarningOffTitle,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (notifAccessOn) StatusEmerald else StatusAmber,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onNavigate(NavRoutes.NOTIFICATION_ACCESS) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("contacts_notification_access_btn")
-                        ) {
-                            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.notifAccessManageBtn)
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                if (emergencyContacts.isEmpty()) {
+                    // Repeat Calls Setting Card
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("home_contacts_empty")
+                            .testTag("repeat_calls_card")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
+                                .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = strings.emptyEmergencyContactsMsg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.repeatCallsTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (repeatConfig.isEnabled) {
+                                        strings.repeatCallsConfigSummary(repeatConfig.requiredCalls, repeatConfig.windowMinutes)
+                                    } else {
+                                        strings.repeatCallsSubtitle
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            androidx.compose.material3.Switch(
+                                checked = repeatConfig.isEnabled,
+                                onCheckedChange = { enabled ->
+                                    viewModel.setRepeatCallsConfig(enabled, repeatConfig.requiredCalls, repeatConfig.windowMinutes)
+                                },
+                                modifier = Modifier.testTag("repeat_calls_switch")
                             )
                         }
                     }
-                } else {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.testTag("home_contacts_list")
+
+                    Spacer(Modifier.height(12.dp))
+
+                    // Backup Notification Access compact status
+                    val notifAccessOn = state.phoneControl.hasNotificationListenerAccess
+                    Surface(
+                        color = if (notifAccessOn) {
+                            StatusEmerald.copy(alpha = 0.09f)
+                        } else {
+                            StatusAmber.copy(alpha = 0.12f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (notifAccessOn) StatusEmerald.copy(alpha = 0.30f) else StatusAmber.copy(alpha = 0.45f)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("contacts_notif_backup_card")
                     ) {
-                        emergencyContacts.forEach { contact ->
-                            HomeEmergencyContactRow(
-                                contact = contact,
-                                strings = strings,
-                                onDelete = { deletingContact = contact }
-                            )
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (notifAccessOn) Icons.Rounded.VerifiedUser else Icons.Rounded.WarningAmber,
+                                    contentDescription = strings.screenNotificationAccess,
+                                    tint = if (notifAccessOn) StatusEmerald else StatusAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (notifAccessOn) strings.notifAccessActiveTitle else strings.notifAccessWarningOffTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (notifAccessOn) StatusEmerald else StatusAmber,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { onNavigate(NavRoutes.NOTIFICATION_ACCESS) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("contacts_notification_access_btn")
+                            ) {
+                                Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.notifAccessManageBtn)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
+                    if (emergencyContacts.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_contacts_empty")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = strings.emptyEmergencyContactsMsg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.testTag("home_contacts_list")
+                        ) {
+                            emergencyContacts.forEach { contact ->
+                                HomeEmergencyContactRow(
+                                    contact = contact,
+                                    strings = strings,
+                                    onDelete = { deletingContact = contact }
+                                )
+                            }
                         }
                     }
                 }

@@ -13,6 +13,7 @@ import com.example.models.EventCategory
 import com.example.models.FocusSessionRecord
 import com.example.models.NotificationStat
 import com.example.models.PriorityContact
+import com.example.models.RepeatCallerRule
 import com.example.models.RoutineLogEntry
 import com.example.models.SimulationContextState
 import com.example.models.SmartProfile
@@ -38,6 +39,9 @@ class SmartCompanionRepository(
     val contacts: Flow<List<PriorityContact>> =
         db.contactDao().observeAll().map { list -> list.map { it.toDomain() } }
 
+    val repeatCallerRules: Flow<List<RepeatCallerRule>> =
+        db.repeatCallerRuleDao().observeAll().map { list -> list.map { it.toDomain() } }
+
     val activityEvents: Flow<List<ActivityEvent>> =
         db.activityEventDao().observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -61,6 +65,21 @@ class SmartCompanionRepository(
 
     suspend fun getAllContactsOnce(): List<PriorityContact> =
         db.contactDao().getAllOnce().map { it.toDomain() }
+
+    suspend fun getAllRepeatCallerRulesOnce(): List<RepeatCallerRule> =
+        db.repeatCallerRuleDao().getAllOnce().map { it.toDomain() }
+
+    suspend fun upsertRepeatCallerRule(rule: RepeatCallerRule) {
+        db.repeatCallerRuleDao().upsert(rule.toEntity())
+    }
+
+    suspend fun deleteRepeatCallerRule(id: String) {
+        db.repeatCallerRuleDao().deleteById(id)
+    }
+
+    suspend fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int) {
+        prefs.setRepeatCallsConfig(isEnabled, requiredCalls, windowMinutes)
+    }
 
     suspend fun ensureSeeded() {
         if (db.profileDao().count() == 0) {
@@ -176,6 +195,7 @@ class SmartCompanionRepository(
         db.profileDao().clearAll()
         db.routineDao().clearAll()
         db.contactDao().clearAll()
+        db.repeatCallerRuleDao().clearAll()
         db.activityEventDao().clearAll()
         db.focusSessionDao().clearAll()
         db.notificationStatDao().clearAll()
