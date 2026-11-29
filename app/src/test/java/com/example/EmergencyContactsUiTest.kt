@@ -336,6 +336,8 @@ class EmergencyContactsUiTest {
             composeRule.onNodeWithText("Allow after 2 calls within 15 minutes", substring = true).assertIsDisplayed()
 
             // Adjust N (2 -> 3) and M (15 -> 16) via steppers
+            composeRule.onNodeWithTag("home_screen_list")
+                .performScrollToNode(hasTestTag("repeat_calls_window_inc"))
             composeRule.onNodeWithTag("repeat_calls_count_inc").performClick()
             composeRule.onNodeWithTag("repeat_calls_window_inc").performClick()
 
@@ -343,12 +345,16 @@ class EmergencyContactsUiTest {
                 val cfg = viewModel.uiState.value.preferences.repeatCallsConfig
                 cfg.requiredCalls == 3 && cfg.windowMinutes == 16
             }
+            composeRule.onNodeWithTag("home_screen_list")
+                .performScrollToNode(hasTestTag("repeat_calls_summary"))
             composeRule.onNodeWithText("Allow after 3 calls within 16 minutes", substring = true).assertIsDisplayed()
 
             // Initially Everyone scope -> selected list hidden
             composeRule.onNodeWithTag("repeat_calls_selected_section").assertDoesNotExist()
 
             // Switch to Selected people -> selected list + "+" phone picker + delete button visible
+            composeRule.onNodeWithTag("home_screen_list")
+                .performScrollToNode(hasTestTag("repeat_calls_scope_selected"))
             composeRule.onNodeWithTag("repeat_calls_scope_selected").performClick()
             composeRule.waitUntil(timeoutMillis = 5_000) {
                 viewModel.uiState.value.preferences.repeatCallsConfig.scope == RepeatCallScope.SELECTED_PEOPLE
@@ -377,6 +383,59 @@ class EmergencyContactsUiTest {
                 viewModel.uiState.value.preferences.repeatCallsConfig.scope == RepeatCallScope.EVERYONE
             }
             composeRule.onNodeWithTag("repeat_calls_selected_section").assertDoesNotExist()
+        } finally {
+            store.clear()
+            runBlocking { prefs.resetDefaults(preserveOnboarding = false) }
+            db.close()
+        }
+    }
+
+    @Test
+    fun `HomeDashboardScreen repeat_calls_card shows warning when Call Log or Call Screening is off and opens Arabic rationale dialog`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = PreferencesManager(context)
+        val repository = SmartCompanionRepository(db, prefs)
+        val store = androidx.lifecycle.ViewModelStore()
+        val viewModel = androidx.lifecycle.ViewModelProvider(
+            store,
+            SmartCompanionViewModel.Factory(
+                repository = repository,
+                phoneControlManager = PhoneControlManager(InertGateway()),
+                routineBackupStore = InMemoryRoutineStateBackupStore(),
+                alarmScheduler = NoOpRoutineAlarmScheduler()
+            )
+        )[SmartCompanionViewModel::class.java]
+        val arStrings = stringsFor(AppLanguage.ARABIC)
+        val uiState = SmartCompanionUiState(isReady = true)
+
+        try {
+            composeRule.setContent {
+                SmartCompanionTheme(language = AppLanguage.ARABIC) {
+                    HomeDashboardScreen(
+                        state = uiState,
+                        strings = arStrings,
+                        viewModel = viewModel,
+                        onNavigate = {}
+                    )
+                }
+            }
+
+            composeRule.onNodeWithTag("home_screen_list")
+                .performScrollToNode(hasTestTag("repeat_calls_permissions_warning"))
+            composeRule.onNodeWithTag("repeat_calls_permissions_warning").assertIsDisplayed()
+            composeRule.onNodeWithTag("repeat_calls_request_call_log_btn").assertIsDisplayed()
+            composeRule.onNodeWithTag("repeat_calls_request_role_btn").assertIsDisplayed()
+
+            // Tapping READ_CALL_LOG button opens Arabic rationale dialog
+            composeRule.onNodeWithTag("repeat_calls_request_call_log_btn").performClick()
+            composeRule.onNodeWithTag("call_log_rationale_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("confirm_read_call_log_permission_btn").assertIsDisplayed()
+            composeRule.onNodeWithText(arStrings.repeatCallsPermDialogTitle).assertIsDisplayed()
+            composeRule.onNodeWithTag("dismiss_read_call_log_rationale_btn").performClick()
+            composeRule.onNodeWithTag("call_log_rationale_dialog").assertDoesNotExist()
         } finally {
             store.clear()
             runBlocking { prefs.resetDefaults(preserveOnboarding = false) }

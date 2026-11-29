@@ -756,12 +756,14 @@ class EmergencyContactsBehaviorTest {
             windowMinutes = 10,
             scope = com.example.models.RepeatCallScope.EVERYONE
         )
+        val t0 = 100_000L
 
         val eval1 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
             rawPhoneNumber = "01055551111",
             repeatCallsConfig = config,
             repeatCallerRules = emptyList(),
-            tracker = tracker
+            tracker = tracker,
+            timestampMillis = t0
         )
         assertFalse(eval1.isAllowed)
         assertEquals(1, eval1.currentCallCount)
@@ -770,7 +772,8 @@ class EmergencyContactsBehaviorTest {
             rawPhoneNumber = "01055551111",
             repeatCallsConfig = config,
             repeatCallerRules = emptyList(),
-            tracker = tracker
+            tracker = tracker,
+            timestampMillis = t0 + 5_000L
         )
         assertFalse(eval2.isAllowed)
         assertEquals(2, eval2.currentCallCount)
@@ -779,7 +782,8 @@ class EmergencyContactsBehaviorTest {
             rawPhoneNumber = "01055551111",
             repeatCallsConfig = config,
             repeatCallerRules = emptyList(),
-            tracker = tracker
+            tracker = tracker,
+            timestampMillis = t0 + 10_000L
         )
         assertTrue(eval3.isAllowed)
         assertEquals(3, eval3.currentCallCount)
@@ -805,14 +809,16 @@ class EmergencyContactsBehaviorTest {
                 isEnabled = true
             )
         )
+        val t0 = 200_000L
 
         // Non-selected caller is blocked even on repeated calls
-        repeat(3) {
+        repeat(3) { idx ->
             val nonSelectedEval = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
                 rawPhoneNumber = "01200001111",
                 repeatCallsConfig = config,
                 repeatCallerRules = rules,
-                tracker = tracker
+                tracker = tracker,
+                timestampMillis = t0 + (idx * 5_000L)
             )
             assertFalse(nonSelectedEval.isAllowed)
         }
@@ -822,7 +828,8 @@ class EmergencyContactsBehaviorTest {
             rawPhoneNumber = "+20 109 876 5432",
             repeatCallsConfig = config,
             repeatCallerRules = rules,
-            tracker = tracker
+            tracker = tracker,
+            timestampMillis = t0 + 20_000L
         )
         assertFalse(selected1.isAllowed)
         assertTrue(selected1.isPerPersonRule)
@@ -832,7 +839,8 @@ class EmergencyContactsBehaviorTest {
             rawPhoneNumber = "01098765432",
             repeatCallsConfig = config,
             repeatCallerRules = rules,
-            tracker = tracker
+            tracker = tracker,
+            timestampMillis = t0 + 25_000L
         )
         assertTrue(selected2.isAllowed)
         assertTrue(selected2.isPerPersonRule)
@@ -964,6 +972,124 @@ class EmergencyContactsBehaviorTest {
         } finally {
             frameworkSupportDb.close()
             context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun `same call is not counted twice across 2-second dedupe, SharedPreferences persistence, CallLog seeding, and Screening vs Receiver`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val app = context.applicationContext as Application
+        val shadowApp = Shadows.shadowOf(app)
+        shadowApp.grantPermissions(Manifest.permission.READ_CALL_LOG)
+
+        com.example.automation.RepeatCallIncomingCoordinator.clearAllState(context)
+        val prefs = PreferencesManager(context)
+        val now = 1_750_000_000_000L
+
+        // Register fake CallLog provider containing 1 historical incoming call 3 minutes ago
+        val callLogProvider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?
+            ): android.database.Cursor {
+                return MatrixCursor(
+                    arrayOf(
+                        android.provider.CallLog.Calls.NUMBER,
+                        android.provider.CallLog.Calls.DATE,
+                        android.provider.CallLog.Calls.TYPE
+                    )
+                ).apply {
+                    addRow(arrayOf<Any>("01055557777", now - 3 * 60_000L, android.provider.CallLog.Calls.INCOMING_TYPE))
+                }
+            }
+
+            override fun getType(uri: Uri): String? = null
+            override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+            override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("call_log", callLogProvider)
+
+        try {
+            // 1. SharedPreferences persistence + 2-second dedupe
+            val store1 = com.example.automation.SharedPreferencesRepeatCallHistoryStore(context)
+            val tracker1 = com.example.automation.RepeatCallTracker(
+                clock = { now },
+                historyStore = store1
+            )
+            val firstEval = tracker1.recordAndEvaluate("01099990000", requiredCalls = 2, windowMinutes = 15, timestampMillis = now)
+            assertFalse(firstEval.isAllowed)
+            assertEquals(1, firstEval.currentCallCount)
+
+            // Same call reported again within 2 seconds on a brand new tracker instance reading SharedPreferences -> NOT counted twice!
+            val tracker2 = com.example.automation.RepeatCallTracker(
+                clock = { now + 1_500L },
+                historyStore = com.example.automation.SharedPreferencesRepeatCallHistoryStore(context)
+            )
+            val dupWithin2s = tracker2.recordAndEvaluate("01099990000", requiredCalls = 2, windowMinutes = 15, timestampMillis = now + 1_500L)
+            assertFalse(dupWithin2s.isAllowed)
+            assertEquals(1, dupWithin2s.currentCallCount)
+
+            // Distinct 2nd call after 5 seconds IS counted and persists
+            val secondCall = tracker2.recordAndEvaluate("01099990000", requiredCalls = 2, windowMinutes = 15, timestampMillis = now + 5_000L)
+            assertTrue(secondCall.isAllowed)
+            assertEquals(2, secondCall.currentCallCount)
+
+            // 2. CallLog seeding + Screening vs IncomingCallStateReceiver single-resolver coordination
+            com.example.automation.RepeatCallIncomingCoordinator.clearAllState(context)
+            prefs.setRepeatCallsConfig(
+                isEnabled = true,
+                requiredCalls = 3,
+                windowMinutes = 15,
+                scope = com.example.models.RepeatCallScope.EVERYONE
+            )
+
+            // Screening handles call #2 (plus 1 seeded from CallLog = 2 of 3)
+            val screeningOutcome = com.example.automation.RepeatCallIncomingCoordinator.resolveIncomingCallFromScreening(
+                context = context,
+                rawPhoneNumber = "01055557777",
+                timestampMillis = now,
+                phoneControlOverride = PhoneControlManager(FakePhoneGateway(granted = true))
+            )
+            assertFalse(screeningOutcome.isAllowed)
+            assertEquals(2, screeningOutcome.evaluation?.currentCallCount)
+
+            // IncomingCallStateReceiver receives RINGING for the SAME call 3 seconds later -> skipped so NOT counted twice!
+            val receiverSameCall = com.example.automation.RepeatCallIncomingCoordinator.resolvePhoneStateChanged(
+                context = context,
+                state = android.telephony.TelephonyManager.EXTRA_STATE_RINGING,
+                incomingNumber = "01055557777",
+                timestampMillis = now + 3_000L,
+                phoneControlOverride = PhoneControlManager(FakePhoneGateway(granted = true))
+            )
+            assertTrue("Expected receiver to skip call already handled by screening", receiverSameCall.skippedBecauseScreeningHandled)
+            assertFalse(receiverSameCall.isAllowed)
+
+            // Call ends -> IDLE clears active screening call lock
+            com.example.automation.RepeatCallIncomingCoordinator.resolvePhoneStateChanged(
+                context = context,
+                state = android.telephony.TelephonyManager.EXTRA_STATE_IDLE,
+                incomingNumber = "",
+                timestampMillis = now + 8_000L,
+                phoneControlOverride = PhoneControlManager(FakePhoneGateway(granted = true))
+            )
+
+            // Next genuine call (call #3 within window) reaches N=3 and is allowed
+            val nextCallOutcome = com.example.automation.RepeatCallIncomingCoordinator.resolveIncomingCallFromScreening(
+                context = context,
+                rawPhoneNumber = "01055557777",
+                timestampMillis = now + 12_000L,
+                phoneControlOverride = PhoneControlManager(FakePhoneGateway(granted = true))
+            )
+            assertTrue(nextCallOutcome.isAllowed)
+            assertEquals(3, nextCallOutcome.evaluation?.currentCallCount)
+        } finally {
+            com.example.automation.RepeatCallIncomingCoordinator.clearAllState(context)
+            prefs.resetDefaults(preserveOnboarding = false)
         }
     }
 }

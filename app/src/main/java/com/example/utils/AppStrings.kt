@@ -347,6 +347,8 @@ abstract class AppStrings {
     abstract val repeatCallsMinutesUnit: String
     abstract val repeatCallsSelectedEmpty: String
     abstract val repeatCallsAddPersonDesc: String
+    abstract val repeatCallsPermWarningTitle: String
+    abstract val repeatCallsPermWarningBody: String
 
     // Notification Intelligence
     abstract val notifSubtitle: String
@@ -1101,6 +1103,8 @@ private object EnglishAppStrings : AppStrings() {
     override val repeatCallsMinutesUnit = "min"
     override val repeatCallsSelectedEmpty = "No people selected yet. Tap + to add from phone contacts."
     override val repeatCallsAddPersonDesc = "Add person from phone contacts"
+    override val repeatCallsPermWarningTitle = "Permissions required for Repeat Calls"
+    override val repeatCallsPermWarningBody = "Grant Call Log access and enable Call Screening role so repeat calls are counted reliably."
 
     override val notifSubtitle = "Synthetic demonstration data — does not read real OS notifications."
     override val simulatedAlertsLabel = "Simulated Alerts"
@@ -1583,6 +1587,8 @@ private object ArabicAppStrings : AppStrings() {
     override val repeatCallsMinutesUnit = "د"
     override val repeatCallsSelectedEmpty = "لم يتم اختيار أشخاص بعد. اضغط + للإضافة من جهات اتصال الهاتف."
     override val repeatCallsAddPersonDesc = "إضافة شخص من جهات اتصال الهاتف"
+    override val repeatCallsPermWarningTitle = "تحذير: أذونات مطلوبة للمكالمات المتكررة"
+    override val repeatCallsPermWarningBody = "يرجى منح إذن سجل المكالمات وتفعيل دور فحص المكالمات ليتم حساب المكالمات المتكررة وتجاوز عدم الإزعاج بدقة."
 
     override val notifSubtitle = "بيانات تجريبية محاكاة — لا يقرأ التطبيق إشعارات النظام الحقيقية."
     override val simulatedAlertsLabel = "تنبيهات محاكاة"

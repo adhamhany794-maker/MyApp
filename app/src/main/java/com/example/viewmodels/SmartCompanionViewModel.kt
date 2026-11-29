@@ -78,10 +78,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 
 data class PendingConflictPrompt(
@@ -175,6 +178,8 @@ class SmartCompanionViewModel(
     private val _toastMessage = MutableStateFlow<String?>(null)
 
     private var focusTimerJob: Job? = null
+    private val repeatCallsMutex = Mutex()
+    private var latestRepeatConfigCache: RepeatCallsConfig? = null
 
     private val contactsAndRulesFlow = combine(
         repository.contacts,
@@ -2254,6 +2259,43 @@ class SmartCompanionViewModel(
         viewModelScope.launch { repository.setConflictPolicy(policy) }
     }
 
+    private fun updateRepeatCallsConfigLocked(transform: (RepeatCallsConfig) -> RepeatCallsConfig) {
+        viewModelScope.launch {
+            repeatCallsMutex.withLock {
+                val base = latestRepeatConfigCache ?: repository.preferences.first().repeatCallsConfig
+                val rawUpdated = transform(base)
+                val updated = rawUpdated.copy(
+                    requiredCalls = rawUpdated.requiredCalls.coerceIn(2, 20),
+                    windowMinutes = rawUpdated.windowMinutes.coerceIn(1, 120)
+                )
+                latestRepeatConfigCache = updated
+                repository.setRepeatCallsConfig(
+                    isEnabled = updated.isEnabled,
+                    requiredCalls = updated.requiredCalls,
+                    windowMinutes = updated.windowMinutes,
+                    scope = updated.scope
+                )
+            }
+            showBanner(if (isArabic()) "تم تحديث إعدادات المكالمات المتكررة" else "Updated repeat calls settings")
+        }
+    }
+
+    fun setRepeatCallsEnabled(isEnabled: Boolean) {
+        updateRepeatCallsConfigLocked { it.copy(isEnabled = isEnabled) }
+    }
+
+    fun adjustRepeatCallsCount(delta: Int) {
+        updateRepeatCallsConfigLocked { it.copy(requiredCalls = (it.requiredCalls + delta).coerceIn(2, 20)) }
+    }
+
+    fun adjustRepeatCallsWindow(delta: Int) {
+        updateRepeatCallsConfigLocked { it.copy(windowMinutes = (it.windowMinutes + delta).coerceIn(1, 120)) }
+    }
+
+    fun setRepeatCallsScope(scope: RepeatCallScope) {
+        updateRepeatCallsConfigLocked { it.copy(scope = scope) }
+    }
+
     @JvmOverloads
     fun setRepeatCallsConfig(
         isEnabled: Boolean,
@@ -2263,9 +2305,13 @@ class SmartCompanionViewModel(
     ) {
         val safeCalls = requiredCalls.coerceIn(2, 20)
         val safeWindow = windowMinutes.coerceIn(1, 120)
-        viewModelScope.launch {
-            repository.setRepeatCallsConfig(isEnabled, safeCalls, safeWindow, scope)
-            showBanner(if (isArabic()) "تم تحديث إعدادات المكالمات المتكررة" else "Updated repeat calls settings")
+        updateRepeatCallsConfigLocked {
+            RepeatCallsConfig(
+                isEnabled = isEnabled,
+                requiredCalls = safeCalls,
+                windowMinutes = safeWindow,
+                scope = scope
+            )
         }
     }
 

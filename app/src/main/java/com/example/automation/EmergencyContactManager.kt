@@ -2,14 +2,23 @@ package com.example.automation
 
 import android.Manifest
 import android.app.NotificationManager
+import android.app.role.RoleManager
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.CallLog
 import android.provider.ContactsContract
+import android.provider.Settings
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import com.example.data.PreferencesManager
+import com.example.data.local.AppDatabase
+import com.example.models.AppLanguage
 import com.example.models.ContactPriority
 import com.example.models.EmergencyBypassOutcome
 import com.example.models.InterruptionType
@@ -19,7 +28,16 @@ import com.example.models.RepeatCallScope
 import com.example.models.RepeatCallerRule
 import com.example.models.RepeatCallsConfig
 import com.example.models.SoundMode
+import com.example.repositories.SmartCompanionRepository
+import com.example.simulation.AndroidPhoneControlGateway
 import com.example.simulation.PhoneControlManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.abs
 
 data class PickedPhoneContact(
     val name: String,
@@ -534,11 +552,97 @@ class EmergencyBypassController(
     }
 }
 
-class RepeatCallTracker(
-    private val clock: () -> Long = { System.currentTimeMillis() }
-) {
-    private val history = mutableMapOf<String, MutableList<Long>>()
+interface RepeatCallHistoryStore {
+    fun loadHistory(): MutableMap<String, MutableList<Long>>
+    fun saveHistory(history: Map<String, List<Long>>)
+    fun clear()
+}
 
+class InMemoryRepeatCallHistoryStore : RepeatCallHistoryStore {
+    private val map = mutableMapOf<String, MutableList<Long>>()
+
+    @Synchronized
+    override fun loadHistory(): MutableMap<String, MutableList<Long>> {
+        val copy = mutableMapOf<String, MutableList<Long>>()
+        map.forEach { (k, v) -> copy[k] = v.toMutableList() }
+        return copy
+    }
+
+    @Synchronized
+    override fun saveHistory(history: Map<String, List<Long>>) {
+        map.clear()
+        history.forEach { (k, v) ->
+            if (v.isNotEmpty()) {
+                map[k] = v.toMutableList()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun clear() {
+        map.clear()
+    }
+}
+
+class SharedPreferencesRepeatCallHistoryStore(context: Context) : RepeatCallHistoryStore {
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    @Synchronized
+    override fun loadHistory(): MutableMap<String, MutableList<Long>> {
+        val rawJson = prefs.getString(KEY_HISTORY_JSON, null).orEmpty()
+        val result = mutableMapOf<String, MutableList<Long>>()
+        if (rawJson.isBlank()) return result
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val number = keys.next()
+                val arr = obj.optJSONArray(number) ?: continue
+                val list = mutableListOf<Long>()
+                for (i in 0 until arr.length()) {
+                    val ts = arr.optLong(i, -1L)
+                    if (ts > 0L) list.add(ts)
+                }
+                if (list.isNotEmpty()) {
+                    result[number] = list
+                }
+            }
+        }
+        return result
+    }
+
+    @Synchronized
+    override fun saveHistory(history: Map<String, List<Long>>) {
+        val obj = JSONObject()
+        history.forEach { (number, timestamps) ->
+            val filtered = timestamps.distinct().sorted().takeLast(MAX_ENTRIES_PER_NUMBER)
+            if (filtered.isNotEmpty()) {
+                val arr = JSONArray()
+                filtered.forEach { arr.put(it) }
+                obj.put(number, arr)
+            }
+        }
+        prefs.edit().putString(KEY_HISTORY_JSON, obj.toString()).apply()
+    }
+
+    @Synchronized
+    override fun clear() {
+        prefs.edit().remove(KEY_HISTORY_JSON).apply()
+    }
+
+    companion object {
+        const val PREFS_NAME = "smart_companion_repeat_call_history"
+        private const val KEY_HISTORY_JSON = "repeat_call_history_json"
+        private const val MAX_ENTRIES_PER_NUMBER = 50
+    }
+}
+
+class RepeatCallTracker(
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val historyStore: RepeatCallHistoryStore = InMemoryRepeatCallHistoryStore(),
+    private val dedupeWindowMillis: Long = DEFAULT_DEDUPE_WINDOW_MILLIS
+) {
     @Synchronized
     fun recordAndEvaluate(
         rawPhoneNumber: String,
@@ -560,14 +664,25 @@ class RepeatCallTracker(
         val windowMillis = windowMinutes * 60 * 1000L
         val cutoff = timestampMillis - windowMillis
 
+        val history = historyStore.loadHistory()
         val entryKey = history.keys.firstOrNull { EmergencyPhoneNumberUtils.numbersMatch(it, normalized) } ?: normalized
         val timestamps = history.getOrPut(entryKey) { mutableListOf() }
 
         // Remove calls that occurred outside the sliding window
         timestamps.removeAll { it < cutoff }
 
-        // Record the new incoming call
-        timestamps.add(timestampMillis)
+        // 2-second dedupe: avoid counting the same physical call twice
+        val isDuplicateTrigger = timestamps.any { existingTs ->
+            abs(timestampMillis - existingTs) <= dedupeWindowMillis
+        }
+        if (!isDuplicateTrigger) {
+            timestamps.add(timestampMillis)
+        }
+
+        if (timestamps.isEmpty()) {
+            history.remove(entryKey)
+        }
+        historyStore.saveHistory(history)
 
         val count = timestamps.size
         val allowed = count >= requiredCalls
@@ -586,9 +701,98 @@ class RepeatCallTracker(
     }
 
     @Synchronized
+    fun seedTimestamps(
+        entries: List<Pair<String, Long>>,
+        windowMinutes: Int,
+        referenceTimeMillis: Long = clock()
+    ) {
+        if (entries.isEmpty() || windowMinutes <= 0) return
+        val windowMillis = windowMinutes * 60 * 1000L
+        val cutoff = referenceTimeMillis - windowMillis
+
+        val history = historyStore.loadHistory()
+        var modified = false
+
+        entries.forEach { (rawPhone, ts) ->
+            if (ts in cutoff..(referenceTimeMillis + dedupeWindowMillis)) {
+                val normalized = EmergencyPhoneNumberUtils.normalizePhoneNumber(rawPhone)
+                if (normalized.isNotBlank()) {
+                    val entryKey = history.keys.firstOrNull {
+                        EmergencyPhoneNumberUtils.numbersMatch(it, normalized)
+                    } ?: normalized
+                    val timestamps = history.getOrPut(entryKey) { mutableListOf() }
+                    timestamps.removeAll { it < cutoff }
+                    val isDuplicate = timestamps.any { abs(ts - it) <= dedupeWindowMillis }
+                    if (!isDuplicate) {
+                        timestamps.add(ts)
+                        modified = true
+                    }
+                }
+            }
+        }
+
+        if (modified) {
+            historyStore.saveHistory(history)
+        }
+    }
+
+    @Synchronized
+    fun seedFromCallLog(
+        context: Context,
+        windowMinutes: Int,
+        referenceTimeMillis: Long = clock()
+    ) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALL_LOG) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val windowMillis = windowMinutes.coerceAtLeast(1) * 60 * 1000L
+        val cutoff = referenceTimeMillis - windowMillis
+        val entries = mutableListOf<Pair<String, Long>>()
+
+        runCatching {
+            val projection = arrayOf(
+                CallLog.Calls.NUMBER,
+                CallLog.Calls.DATE,
+                CallLog.Calls.TYPE
+            )
+            val selection = "${CallLog.Calls.DATE} >= ?"
+            val selectionArgs = arrayOf(cutoff.toString())
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                "${CallLog.Calls.DATE} ASC"
+            )?.use { cursor ->
+                val numberIdx = cursor.getColumnIndex(CallLog.Calls.NUMBER)
+                val dateIdx = cursor.getColumnIndex(CallLog.Calls.DATE)
+                val typeIdx = cursor.getColumnIndex(CallLog.Calls.TYPE)
+                while (cursor.moveToNext()) {
+                    val number = if (numberIdx >= 0) cursor.getString(numberIdx).orEmpty() else ""
+                    val date = if (dateIdx >= 0) cursor.getLong(dateIdx) else 0L
+                    val callType = if (typeIdx >= 0) cursor.getInt(typeIdx) else CallLog.Calls.INCOMING_TYPE
+                    val isIncomingLike = callType == CallLog.Calls.INCOMING_TYPE ||
+                        callType == CallLog.Calls.MISSED_TYPE ||
+                        callType == CallLog.Calls.REJECTED_TYPE
+                    if (isIncomingLike && number.isNotBlank() && date >= cutoff) {
+                        entries.add(number to date)
+                    }
+                }
+            }
+        }
+
+        if (entries.isNotEmpty()) {
+            seedTimestamps(entries, windowMinutes, referenceTimeMillis)
+        }
+    }
+
+    @Synchronized
     fun getCallCount(rawPhoneNumber: String, windowMinutes: Int, timestampMillis: Long = clock()): Int {
         val normalized = EmergencyPhoneNumberUtils.normalizePhoneNumber(rawPhoneNumber)
         if (normalized.isBlank()) return 0
+        val history = historyStore.loadHistory()
         val entryKey = history.keys.firstOrNull { EmergencyPhoneNumberUtils.numbersMatch(it, normalized) } ?: return 0
         val cutoff = timestampMillis - (windowMinutes * 60 * 1000L)
         return history[entryKey]?.count { it >= cutoff } ?: 0
@@ -596,12 +800,275 @@ class RepeatCallTracker(
 
     @Synchronized
     fun clear() {
-        history.clear()
+        historyStore.clear()
+    }
+
+    companion object {
+        const val DEFAULT_DEDUPE_WINDOW_MILLIS = 2_000L
     }
 }
 
-object SharedRepeatCallTracker {
-    val tracker = RepeatCallTracker()
+object CallScreeningRoleHelper {
+    fun isCallScreeningRoleHeld(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return true
+        return runCatching {
+            val roleManager = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+            roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        }.getOrDefault(false)
+    }
+
+    fun createRequestCallScreeningIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleIntent = runCatching {
+                val roleManager = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+                if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                    roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                } else {
+                    null
+                }
+            }.getOrNull()
+            if (roleIntent != null) return roleIntent
+        }
+        return Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+    }
+}
+
+data class ScreeningResolutionOutcome(
+    val isEmergency: Boolean,
+    val isAllowed: Boolean,
+    val evaluation: RepeatCallEvaluation? = null
+)
+
+data class PhoneStateResolutionOutcome(
+    val skippedBecauseScreeningHandled: Boolean,
+    val isEmergency: Boolean = false,
+    val isAllowed: Boolean = false,
+    val evaluation: RepeatCallEvaluation? = null,
+    val restoredBackup: Boolean = false
+)
+
+object RepeatCallIncomingCoordinator {
+    private const val COORD_PREFS = "smart_companion_repeat_call_coord"
+    private const val KEY_ACTIVE_SCREENING_NUMBER = "active_screening_number"
+    private const val KEY_ACTIVE_SCREENING_TS = "active_screening_ts"
+    private const val ACTIVE_SCREENING_MAX_AGE_MILLIS = 60_000L
+
+    private fun coordPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(COORD_PREFS, Context.MODE_PRIVATE)
+
+    @Synchronized
+    fun markResolvedByScreening(context: Context, normalizedNumber: String, timestampMillis: Long) {
+        coordPrefs(context).edit()
+            .putString(KEY_ACTIVE_SCREENING_NUMBER, normalizedNumber)
+            .putLong(KEY_ACTIVE_SCREENING_TS, timestampMillis)
+            .apply()
+    }
+
+    @Synchronized
+    fun wasRecentlyResolvedByScreening(
+        context: Context,
+        rawNumber: String,
+        timestampMillis: Long
+    ): Boolean {
+        val prefs = coordPrefs(context)
+        val activeNum = prefs.getString(KEY_ACTIVE_SCREENING_NUMBER, null).orEmpty()
+        val activeTs = prefs.getLong(KEY_ACTIVE_SCREENING_TS, 0L)
+        if (activeNum.isBlank() || activeTs <= 0L) return false
+        val age = timestampMillis - activeTs
+        if (age < 0L || age > ACTIVE_SCREENING_MAX_AGE_MILLIS) return false
+        return EmergencyPhoneNumberUtils.numbersMatch(activeNum, rawNumber)
+    }
+
+    @Synchronized
+    fun clearActiveScreeningCall(context: Context) {
+        coordPrefs(context).edit()
+            .remove(KEY_ACTIVE_SCREENING_NUMBER)
+            .remove(KEY_ACTIVE_SCREENING_TS)
+            .apply()
+    }
+
+    fun clearAllState(context: Context) {
+        SharedPreferencesRepeatCallHistoryStore(context).clear()
+        clearActiveScreeningCall(context)
+    }
+
+    fun createTracker(context: Context, clock: () -> Long = { System.currentTimeMillis() }): RepeatCallTracker =
+        RepeatCallTracker(
+            clock = clock,
+            historyStore = SharedPreferencesRepeatCallHistoryStore(context.applicationContext)
+        )
+
+    fun seedFromCallLogAsync(context: Context, windowMinutes: Int) {
+        val appContext = context.applicationContext
+        CoroutineScope(Dispatchers.IO).launch {
+            createTracker(appContext).seedFromCallLog(appContext, windowMinutes)
+        }
+    }
+
+    suspend fun resolveIncomingCallFromScreening(
+        context: Context,
+        rawPhoneNumber: String,
+        timestampMillis: Long = System.currentTimeMillis(),
+        phoneControlOverride: PhoneControlManager? = null,
+        backupStoreOverride: EmergencyBypassBackupStore? = null
+    ): ScreeningResolutionOutcome {
+        val app = context.applicationContext
+        val normalized = EmergencyPhoneNumberUtils.normalizePhoneNumber(rawPhoneNumber)
+        val db = AppDatabase.getInstance(app)
+        val prefs = PreferencesManager(app)
+        val repo = SmartCompanionRepository(db, prefs)
+        val phoneControl = phoneControlOverride ?: PhoneControlManager(AndroidPhoneControlGateway(app))
+        val backupStore = backupStoreOverride ?: SharedPreferencesEmergencyBypassBackupStore(app)
+
+        val contacts = repo.getAllContactsOnce()
+        val repeatRules = repo.getAllRepeatCallerRulesOnce()
+        val preferences = repo.preferences.first()
+
+        val emergencyMatch = EmergencyPhoneNumberUtils.findMatchingEmergencyContact(
+            senderName = null,
+            senderPhoneNumber = normalized,
+            contacts = contacts
+        )
+
+        if (emergencyMatch != null) {
+            markResolvedByScreening(app, normalized, timestampMillis)
+            return ScreeningResolutionOutcome(isEmergency = true, isAllowed = true)
+        }
+
+        // Mark before evaluating so IncomingCallStateReceiver never double-counts the same ringing call
+        markResolvedByScreening(app, normalized, timestampMillis)
+
+        val tracker = createTracker(app) { timestampMillis }
+        tracker.seedFromCallLog(app, preferences.repeatCallsConfig.windowMinutes, timestampMillis)
+        val eval = RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = normalized,
+            repeatCallsConfig = preferences.repeatCallsConfig,
+            repeatCallerRules = repeatRules,
+            tracker = tracker,
+            timestampMillis = timestampMillis
+        )
+
+        if (eval.isAllowed) {
+            val deviceState = phoneControl.refreshPermissionAndDeviceState()
+            if (deviceState.hasDndAccess) {
+                backupStore.saveIfAbsent(
+                    EmergencyBypassBackup(
+                        previousRingerMode = deviceState.currentRingerMode,
+                        previousInterruptionFilter = deviceState.currentInterruptionFilter,
+                        notificationKey = "call_$normalized",
+                        savedAtMillis = timestampMillis
+                    )
+                )
+                phoneControl.applyEmergencyBypass()
+            }
+        }
+
+        return ScreeningResolutionOutcome(isEmergency = false, isAllowed = eval.isAllowed, evaluation = eval)
+    }
+
+    suspend fun resolvePhoneStateChanged(
+        context: Context,
+        state: String,
+        incomingNumber: String,
+        timestampMillis: Long = System.currentTimeMillis(),
+        phoneControlOverride: PhoneControlManager? = null,
+        backupStoreOverride: EmergencyBypassBackupStore? = null
+    ): PhoneStateResolutionOutcome {
+        val app = context.applicationContext
+        val phoneControl = phoneControlOverride ?: PhoneControlManager(AndroidPhoneControlGateway(app))
+        val backupStore = backupStoreOverride ?: SharedPreferencesEmergencyBypassBackupStore(app)
+        val bypassController = EmergencyBypassController(phoneControl, backupStore)
+
+        return when (state) {
+            TelephonyManager.EXTRA_STATE_RINGING -> {
+                if (incomingNumber.isBlank()) {
+                    return PhoneStateResolutionOutcome(skippedBecauseScreeningHandled = false)
+                }
+
+                val db = AppDatabase.getInstance(app)
+                val prefs = PreferencesManager(app)
+                val repo = SmartCompanionRepository(db, prefs)
+                val contacts = repo.getAllContactsOnce()
+                val repeatRules = repo.getAllRepeatCallerRulesOnce()
+                val preferences = repo.preferences.first()
+
+                val isEmergency = EmergencyPhoneNumberUtils.findMatchingEmergencyContact(
+                    senderName = null,
+                    senderPhoneNumber = incomingNumber,
+                    contacts = contacts
+                ) != null
+
+                if (isEmergency) {
+                    bypassController.handleIncomingCommunication(
+                        senderName = null,
+                        senderPhoneNumber = incomingNumber,
+                        interruptionType = InterruptionType.CALL,
+                        contacts = contacts,
+                        isStarredInOs = false,
+                        isArabic = preferences.language == AppLanguage.ARABIC,
+                        notificationKey = "ringing_$incomingNumber"
+                    )
+                    return PhoneStateResolutionOutcome(
+                        skippedBecauseScreeningHandled = false,
+                        isEmergency = true,
+                        isAllowed = true
+                    )
+                }
+
+                // Single-resolver guard: only one of SmartCallScreeningService or IncomingCallStateReceiver resolves repeat calls
+                if (CallScreeningRoleHelper.isCallScreeningRoleHeld(app) ||
+                    wasRecentlyResolvedByScreening(app, incomingNumber, timestampMillis)
+                ) {
+                    return PhoneStateResolutionOutcome(skippedBecauseScreeningHandled = true)
+                }
+
+                val tracker = createTracker(app) { timestampMillis }
+                tracker.seedFromCallLog(app, preferences.repeatCallsConfig.windowMinutes, timestampMillis)
+                val eval = RepeatCallPolicyResolver.resolveAndEvaluate(
+                    rawPhoneNumber = incomingNumber,
+                    repeatCallsConfig = preferences.repeatCallsConfig,
+                    repeatCallerRules = repeatRules,
+                    tracker = tracker,
+                    timestampMillis = timestampMillis
+                )
+
+                if (eval.isAllowed) {
+                    val deviceState = phoneControl.refreshPermissionAndDeviceState()
+                    if (deviceState.hasDndAccess &&
+                        (deviceState.currentRingerMode != SoundMode.SOUND || deviceState.isDndEnabled)
+                    ) {
+                        backupStore.saveIfAbsent(
+                            EmergencyBypassBackup(
+                                previousRingerMode = deviceState.currentRingerMode,
+                                previousInterruptionFilter = deviceState.currentInterruptionFilter,
+                                notificationKey = "repeat_ringing_$incomingNumber",
+                                savedAtMillis = timestampMillis
+                            )
+                        )
+                        phoneControl.applyEmergencyBypass()
+                    }
+                }
+
+                PhoneStateResolutionOutcome(
+                    skippedBecauseScreeningHandled = false,
+                    isEmergency = false,
+                    isAllowed = eval.isAllowed,
+                    evaluation = eval
+                )
+            }
+
+            TelephonyManager.EXTRA_STATE_IDLE -> {
+                clearActiveScreeningCall(app)
+                val restored = bypassController.restoreAfterBypass()
+                PhoneStateResolutionOutcome(
+                    skippedBecauseScreeningHandled = false,
+                    restoredBackup = restored
+                )
+            }
+
+            else -> PhoneStateResolutionOutcome(skippedBecauseScreeningHandled = false)
+        }
+    }
 }
 
 object RepeatCallPolicyResolver {

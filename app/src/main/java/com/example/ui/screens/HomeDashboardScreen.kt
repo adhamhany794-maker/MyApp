@@ -81,8 +81,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.automation.CallScreeningRoleHelper
 import com.example.automation.PhoneContactPickerResolver
 import com.example.automation.PickedPhoneContact
+import com.example.automation.RepeatCallIncomingCoordinator
+import com.example.models.AppLanguage
 import com.example.models.ContactPriority
 import com.example.models.PriorityContact
 import com.example.models.RepeatCallScope
@@ -101,6 +104,7 @@ import com.example.utils.AppStrings
 import com.example.utils.FeatureExplanations
 import com.example.utils.FeatureHelpTopic
 import com.example.utils.TimeUtils
+import com.example.utils.stringsFor
 import com.example.viewmodels.SmartCompanionUiState
 import com.example.viewmodels.SmartCompanionViewModel
 
@@ -114,10 +118,12 @@ fun HomeDashboardScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var repeatPermRefreshTick by remember { mutableStateOf(0) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshPhoneControlState()
+                repeatPermRefreshTick++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -130,9 +136,38 @@ fun HomeDashboardScreen(
     var showContactsRationaleDialog by remember { mutableStateOf(false) }
     var showContactsDeniedDialog by remember { mutableStateOf(false) }
     var showWriteContactsRationaleDialog by remember { mutableStateOf(false) }
+    var showCallLogRationaleDialog by remember { mutableStateOf(false) }
     var pendingPickedContact by remember { mutableStateOf<PickedPhoneContact?>(null) }
     var pendingPickTarget by remember { mutableStateOf(HomeContactPickTarget.EMERGENCY_CONTACT) }
     var deletingContact by remember { mutableStateOf<PriorityContact?>(null) }
+
+    val hasCallLogPermission = remember(context, repeatPermRefreshTick) {
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CALL_LOG
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+    val hasCallScreeningRole = remember(context, repeatPermRefreshTick) {
+        CallScreeningRoleHelper.isCallScreeningRoleHeld(context)
+    }
+
+    val readCallLogPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        repeatPermRefreshTick++
+        if (granted) {
+            RepeatCallIncomingCoordinator.seedFromCallLogAsync(
+                context = context,
+                windowMinutes = state.preferences.repeatCallsConfig.windowMinutes
+            )
+        }
+    }
+
+    val callScreeningRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        repeatPermRefreshTick++
+    }
 
     val writeContactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -420,6 +455,51 @@ fun HomeDashboardScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     Spacer(Modifier.height(12.dp))
 
+                    if (emergencyContacts.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_contacts_empty")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = strings.emptyEmergencyContactsMsg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.testTag("home_contacts_list")
+                        ) {
+                            emergencyContacts.forEach { contact ->
+                                HomeEmergencyContactRow(
+                                    contact = contact,
+                                    strings = strings,
+                                    onDelete = { deletingContact = contact }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+
                     // Repeat Calls Setting Card
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
@@ -468,15 +548,82 @@ fun HomeDashboardScreen(
                                 Switch(
                                     checked = repeatConfig.isEnabled,
                                     onCheckedChange = { enabled ->
-                                        viewModel.setRepeatCallsConfig(
-                                            isEnabled = enabled,
-                                            requiredCalls = repeatConfig.requiredCalls,
-                                            windowMinutes = repeatConfig.windowMinutes,
-                                            scope = repeatConfig.scope
-                                        )
+                                        viewModel.setRepeatCallsEnabled(enabled)
+                                        if (enabled && !hasCallLogPermission) {
+                                            showCallLogRationaleDialog = true
+                                        }
                                     },
                                     modifier = Modifier.testTag("repeat_calls_switch")
                                 )
+                            }
+
+                            if (!hasCallLogPermission || !hasCallScreeningRole) {
+                                Surface(
+                                    color = StatusAmber.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, StatusAmber.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("repeat_calls_permissions_warning")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.WarningAmber,
+                                                contentDescription = strings.repeatCallsPermWarningTitle,
+                                                tint = StatusAmber,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = strings.repeatCallsPermWarningTitle,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = StatusAmber,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        Text(
+                                            text = strings.repeatCallsPermWarningBody,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (!hasCallLogPermission) {
+                                            Button(
+                                                onClick = { showCallLogRationaleDialog = true },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("repeat_calls_request_call_log_btn")
+                                            ) {
+                                                Text(strings.repeatCallsPermAllowBtn)
+                                            }
+                                        }
+                                        if (!hasCallScreeningRole) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val intent = CallScreeningRoleHelper.createRequestCallScreeningIntent(context)
+                                                    if (intent != null) {
+                                                        runCatching { callScreeningRoleLauncher.launch(intent) }
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("repeat_calls_request_role_btn")
+                                            ) {
+                                                Text(strings.repeatCallsRoleOpenBtn)
+                                            }
+                                        }
+                                    }
+                                }
                             }
 
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -488,22 +635,8 @@ fun HomeDashboardScreen(
                                     valueText = "${repeatConfig.requiredCalls}",
                                     canDecrement = repeatConfig.requiredCalls > 2,
                                     canIncrement = repeatConfig.requiredCalls < 20,
-                                    onDecrement = {
-                                        viewModel.setRepeatCallsConfig(
-                                            isEnabled = repeatConfig.isEnabled,
-                                            requiredCalls = (repeatConfig.requiredCalls - 1).coerceAtLeast(2),
-                                            windowMinutes = repeatConfig.windowMinutes,
-                                            scope = repeatConfig.scope
-                                        )
-                                    },
-                                    onIncrement = {
-                                        viewModel.setRepeatCallsConfig(
-                                            isEnabled = repeatConfig.isEnabled,
-                                            requiredCalls = (repeatConfig.requiredCalls + 1).coerceAtMost(20),
-                                            windowMinutes = repeatConfig.windowMinutes,
-                                            scope = repeatConfig.scope
-                                        )
-                                    },
+                                    onDecrement = { viewModel.adjustRepeatCallsCount(-1) },
+                                    onIncrement = { viewModel.adjustRepeatCallsCount(+1) },
                                     decrementTag = "repeat_calls_count_dec",
                                     incrementTag = "repeat_calls_count_inc",
                                     valueTag = "repeat_calls_count_value",
@@ -515,22 +648,8 @@ fun HomeDashboardScreen(
                                     valueText = "${repeatConfig.windowMinutes} ${strings.repeatCallsMinutesUnit}",
                                     canDecrement = repeatConfig.windowMinutes > 1,
                                     canIncrement = repeatConfig.windowMinutes < 120,
-                                    onDecrement = {
-                                        viewModel.setRepeatCallsConfig(
-                                            isEnabled = repeatConfig.isEnabled,
-                                            requiredCalls = repeatConfig.requiredCalls,
-                                            windowMinutes = (repeatConfig.windowMinutes - 1).coerceAtLeast(1),
-                                            scope = repeatConfig.scope
-                                        )
-                                    },
-                                    onIncrement = {
-                                        viewModel.setRepeatCallsConfig(
-                                            isEnabled = repeatConfig.isEnabled,
-                                            requiredCalls = repeatConfig.requiredCalls,
-                                            windowMinutes = (repeatConfig.windowMinutes + 1).coerceAtMost(120),
-                                            scope = repeatConfig.scope
-                                        )
-                                    },
+                                    onDecrement = { viewModel.adjustRepeatCallsWindow(-1) },
+                                    onIncrement = { viewModel.adjustRepeatCallsWindow(+1) },
                                     decrementTag = "repeat_calls_window_dec",
                                     incrementTag = "repeat_calls_window_inc",
                                     valueTag = "repeat_calls_window_value",
@@ -551,14 +670,7 @@ fun HomeDashboardScreen(
                                 ) {
                                     FilterChip(
                                         selected = repeatConfig.scope == RepeatCallScope.EVERYONE,
-                                        onClick = {
-                                            viewModel.setRepeatCallsConfig(
-                                                isEnabled = repeatConfig.isEnabled,
-                                                requiredCalls = repeatConfig.requiredCalls,
-                                                windowMinutes = repeatConfig.windowMinutes,
-                                                scope = RepeatCallScope.EVERYONE
-                                            )
-                                        },
+                                        onClick = { viewModel.setRepeatCallsScope(RepeatCallScope.EVERYONE) },
                                         label = { Text(strings.repeatCallsScopeEveryone) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -570,14 +682,7 @@ fun HomeDashboardScreen(
                                     )
                                     FilterChip(
                                         selected = repeatConfig.scope == RepeatCallScope.SELECTED_PEOPLE,
-                                        onClick = {
-                                            viewModel.setRepeatCallsConfig(
-                                                isEnabled = repeatConfig.isEnabled,
-                                                requiredCalls = repeatConfig.requiredCalls,
-                                                windowMinutes = repeatConfig.windowMinutes,
-                                                scope = RepeatCallScope.SELECTED_PEOPLE
-                                            )
-                                        },
+                                        onClick = { viewModel.setRepeatCallsScope(RepeatCallScope.SELECTED_PEOPLE) },
                                         label = { Text(strings.repeatCallsScopeSelected) },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -701,51 +806,6 @@ fun HomeDashboardScreen(
                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(strings.notifAccessManageBtn)
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
-                    if (emergencyContacts.isEmpty()) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("home_contacts_empty")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Shield,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = strings.emptyEmergencyContactsMsg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    } else {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.testTag("home_contacts_list")
-                        ) {
-                            emergencyContacts.forEach { contact ->
-                                HomeEmergencyContactRow(
-                                    contact = contact,
-                                    strings = strings,
-                                    onDelete = { deletingContact = contact }
-                                )
                             }
                         }
                     }
@@ -936,6 +996,47 @@ fun HomeDashboardScreen(
                     modifier = Modifier.testTag("skip_write_contacts_btn")
                 ) {
                     Text(strings.saveWithoutStarBtn)
+                }
+            }
+        )
+    }
+
+    if (showCallLogRationaleDialog) {
+        val arStrings = stringsFor(AppLanguage.ARABIC)
+        AlertDialog(
+            onDismissRequest = { showCallLogRationaleDialog = false },
+            modifier = Modifier.testTag("call_log_rationale_dialog"),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = arStrings.repeatCallsPermDialogTitle,
+                    tint = StatusAmber
+                )
+            },
+            title = { Text(arStrings.repeatCallsPermDialogTitle) },
+            text = {
+                Text(
+                    text = arStrings.repeatCallsPermDialogBody,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showCallLogRationaleDialog = false
+                        readCallLogPermissionLauncher.launch(Manifest.permission.READ_CALL_LOG)
+                    },
+                    modifier = Modifier.testTag("confirm_read_call_log_permission_btn")
+                ) {
+                    Text(arStrings.repeatCallsPermAllowBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCallLogRationaleDialog = false },
+                    modifier = Modifier.testTag("dismiss_read_call_log_rationale_btn")
+                ) {
+                    Text(arStrings.cancel)
                 }
             }
         )
