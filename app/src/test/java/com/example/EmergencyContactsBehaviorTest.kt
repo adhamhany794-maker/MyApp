@@ -748,40 +748,166 @@ class EmergencyContactsBehaviorTest {
     }
 
     @Test
-    fun `per person rule takes precedence over global setting`() {
+    fun `repeat calls EVERYONE scope allows any caller after N calls within M minutes`() {
         val tracker = com.example.automation.RepeatCallTracker()
-        val globalConfig = com.example.models.RepeatCallsConfig(isEnabled = false, requiredCalls = 5, windowMinutes = 15)
+        val config = com.example.models.RepeatCallsConfig(
+            isEnabled = true,
+            requiredCalls = 3,
+            windowMinutes = 10,
+            scope = com.example.models.RepeatCallScope.EVERYONE
+        )
+
+        val eval1 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "01055551111",
+            repeatCallsConfig = config,
+            repeatCallerRules = emptyList(),
+            tracker = tracker
+        )
+        assertFalse(eval1.isAllowed)
+        assertEquals(1, eval1.currentCallCount)
+
+        val eval2 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "01055551111",
+            repeatCallsConfig = config,
+            repeatCallerRules = emptyList(),
+            tracker = tracker
+        )
+        assertFalse(eval2.isAllowed)
+        assertEquals(2, eval2.currentCallCount)
+
+        val eval3 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "01055551111",
+            repeatCallsConfig = config,
+            repeatCallerRules = emptyList(),
+            tracker = tracker
+        )
+        assertTrue(eval3.isAllowed)
+        assertEquals(3, eval3.currentCallCount)
+        assertFalse(eval3.isPerPersonRule)
+    }
+
+    @Test
+    fun `repeat calls SELECTED_PEOPLE scope allows only selected people and blocks others`() {
+        val tracker = com.example.automation.RepeatCallTracker()
+        val config = com.example.models.RepeatCallsConfig(
+            isEnabled = true,
+            requiredCalls = 2,
+            windowMinutes = 15,
+            scope = com.example.models.RepeatCallScope.SELECTED_PEOPLE
+        )
         val rules = listOf(
             com.example.models.RepeatCallerRule(
                 id = "r1",
                 name = "Dad",
                 phoneNumber = "01098765432",
                 requiredCalls = 2,
-                windowMinutes = 10,
+                windowMinutes = 15,
                 isEnabled = true
             )
         )
 
-        // First call from Dad should trigger per-person rule (required = 2)
-        val eval1 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
-            rawPhoneNumber = "01098765432",
-            repeatCallsConfig = globalConfig,
-            repeatCallerRules = rules,
-            tracker = tracker
-        )
-        assertFalse(eval1.isAllowed)
-        assertTrue(eval1.isPerPersonRule)
-        assertEquals("Dad", eval1.matchedRuleName)
+        // Non-selected caller is blocked even on repeated calls
+        repeat(3) {
+            val nonSelectedEval = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+                rawPhoneNumber = "01200001111",
+                repeatCallsConfig = config,
+                repeatCallerRules = rules,
+                tracker = tracker
+            )
+            assertFalse(nonSelectedEval.isAllowed)
+        }
 
-        // Second call from Dad should be allowed
-        val eval2 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
-            rawPhoneNumber = "01098765432",
-            repeatCallsConfig = globalConfig,
+        // Selected caller is allowed on 2nd call using N=2, M=15
+        val selected1 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "+20 109 876 5432",
+            repeatCallsConfig = config,
             repeatCallerRules = rules,
             tracker = tracker
         )
-        assertTrue(eval2.isAllowed)
-        assertTrue(eval2.isPerPersonRule)
+        assertFalse(selected1.isAllowed)
+        assertTrue(selected1.isPerPersonRule)
+        assertEquals("Dad", selected1.matchedRuleName)
+
+        val selected2 = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+            rawPhoneNumber = "01098765432",
+            repeatCallsConfig = config,
+            repeatCallerRules = rules,
+            tracker = tracker
+        )
+        assertTrue(selected2.isAllowed)
+        assertTrue(selected2.isPerPersonRule)
+        assertEquals("Dad", selected2.matchedRuleName)
+    }
+
+    @Test
+    fun `disabled repeat calls switch blocks repeat callers in both scopes while persisting settings and keeping emergency contacts allowed`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = PreferencesManager(context)
+        try {
+            val repository = SmartCompanionRepository(db, prefs)
+            val gateway = FakePhoneGateway(
+                granted = true,
+                ringerMode = SoundMode.SILENT,
+                interruptionFilter = NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            )
+            val viewModel = SmartCompanionViewModel(
+                repository = repository,
+                phoneControlManager = PhoneControlManager(gateway),
+                routineBackupStore = InMemoryRoutineStateBackupStore(),
+                alarmScheduler = NoOpRoutineAlarmScheduler()
+            )
+            val job = launch(Dispatchers.Unconfined) { viewModel.uiState.collect {} }
+            try {
+                awaitMainLooper { viewModel.uiState.value.isReady }
+
+                viewModel.savePickedEmergencyContact("أمي", "01001234567")
+                viewModel.setRepeatCallsConfig(
+                    isEnabled = false,
+                    requiredCalls = 4,
+                    windowMinutes = 20,
+                    scope = com.example.models.RepeatCallScope.SELECTED_PEOPLE
+                )
+                viewModel.savePickedRepeatCallPerson("Dad", "01098765432")
+                awaitMainLooper {
+                    val cfg = viewModel.uiState.value.preferences.repeatCallsConfig
+                    !cfg.isEnabled &&
+                        cfg.requiredCalls == 4 &&
+                        cfg.windowMinutes == 20 &&
+                        cfg.scope == com.example.models.RepeatCallScope.SELECTED_PEOPLE &&
+                        viewModel.uiState.value.repeatCallerRules.size == 1
+                }
+
+                // Disabled switch blocks repeat call even for selected people
+                val tracker = com.example.automation.RepeatCallTracker()
+                repeat(4) {
+                    val eval = com.example.automation.RepeatCallPolicyResolver.resolveAndEvaluate(
+                        rawPhoneNumber = "01098765432",
+                        repeatCallsConfig = viewModel.uiState.value.preferences.repeatCallsConfig,
+                        repeatCallerRules = viewModel.uiState.value.repeatCallerRules,
+                        tracker = tracker
+                    )
+                    assertFalse(eval.isAllowed)
+                }
+
+                // Emergency contact still bypasses even while repeat calls is OFF
+                val emergencyOutcome = viewModel.evaluateIncomingEmergencyContact(
+                    senderName = null,
+                    senderPhoneNumber = "01001234567",
+                    interruptionType = InterruptionType.CALL,
+                    isStarredInOs = false
+                )
+                assertTrue(emergencyOutcome.isEmergency)
+                assertTrue(emergencyOutcome.allowed)
+            } finally {
+                job.cancel()
+                prefs.resetDefaults(preserveOnboarding = false)
+            }
+        } finally {
+            db.close()
+        }
     }
 
     @Test

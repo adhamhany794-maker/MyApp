@@ -100,7 +100,8 @@ data class PriorityContact(
 data class RepeatCallsConfig(
     val isEnabled: Boolean = false,
     val requiredCalls: Int = 2,
-    val windowMinutes: Int = 15
+    val windowMinutes: Int = 15,
+    val scope: RepeatCallScope = RepeatCallScope.EVERYONE
 )
 
 data class RepeatCallerRule(

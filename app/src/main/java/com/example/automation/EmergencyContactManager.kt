@@ -15,6 +15,7 @@ import com.example.models.EmergencyBypassOutcome
 import com.example.models.InterruptionType
 import com.example.models.PriorityContact
 import com.example.models.RepeatCallEvaluation
+import com.example.models.RepeatCallScope
 import com.example.models.RepeatCallerRule
 import com.example.models.RepeatCallsConfig
 import com.example.models.SoundMode
@@ -599,6 +600,10 @@ class RepeatCallTracker(
     }
 }
 
+object SharedRepeatCallTracker {
+    val tracker = RepeatCallTracker()
+}
+
 object RepeatCallPolicyResolver {
     fun resolveAndEvaluate(
         rawPhoneNumber: String,
@@ -612,50 +617,61 @@ object RepeatCallPolicyResolver {
             return RepeatCallEvaluation(
                 isAllowed = false,
                 currentCallCount = 0,
-                requiredCalls = 2,
-                windowMinutes = 15,
+                requiredCalls = repeatCallsConfig.requiredCalls.coerceAtLeast(1),
+                windowMinutes = repeatCallsConfig.windowMinutes.coerceAtLeast(1),
                 explanation = "Empty phone number."
             )
         }
 
-        // 1. Check custom per-person rules first
-        val matchingRule = repeatCallerRules.firstOrNull { rule ->
-            rule.isEnabled && EmergencyPhoneNumberUtils.numbersMatch(rule.phoneNumber, normalized)
-        }
-
-        if (matchingRule != null) {
-            val eval = tracker.recordAndEvaluate(
-                rawPhoneNumber = normalized,
-                requiredCalls = matchingRule.requiredCalls,
-                windowMinutes = matchingRule.windowMinutes,
-                timestampMillis = timestampMillis
-            )
-            return eval.copy(
-                matchedRuleName = matchingRule.name,
-                isPerPersonRule = true
-            )
-        }
-
-        // 2. Fall back to global setting
-        if (repeatCallsConfig.isEnabled) {
-            val eval = tracker.recordAndEvaluate(
-                rawPhoneNumber = normalized,
+        if (!repeatCallsConfig.isEnabled) {
+            return RepeatCallEvaluation(
+                isAllowed = false,
+                currentCallCount = 0,
                 requiredCalls = repeatCallsConfig.requiredCalls,
                 windowMinutes = repeatCallsConfig.windowMinutes,
-                timestampMillis = timestampMillis
-            )
-            return eval.copy(
-                matchedRuleName = null,
-                isPerPersonRule = false
+                explanation = "Repeat calls feature is disabled."
             )
         }
 
-        return RepeatCallEvaluation(
-            isAllowed = false,
-            currentCallCount = 0,
-            requiredCalls = repeatCallsConfig.requiredCalls,
-            windowMinutes = repeatCallsConfig.windowMinutes,
-            explanation = "Repeat calls feature is disabled."
-        )
+        return when (repeatCallsConfig.scope) {
+            RepeatCallScope.EVERYONE -> {
+                val eval = tracker.recordAndEvaluate(
+                    rawPhoneNumber = normalized,
+                    requiredCalls = repeatCallsConfig.requiredCalls,
+                    windowMinutes = repeatCallsConfig.windowMinutes,
+                    timestampMillis = timestampMillis
+                )
+                eval.copy(
+                    matchedRuleName = null,
+                    isPerPersonRule = false
+                )
+            }
+
+            RepeatCallScope.SELECTED_PEOPLE -> {
+                val matchingRule = repeatCallerRules.firstOrNull { rule ->
+                    rule.isEnabled && EmergencyPhoneNumberUtils.numbersMatch(rule.phoneNumber, normalized)
+                }
+                if (matchingRule == null) {
+                    RepeatCallEvaluation(
+                        isAllowed = false,
+                        currentCallCount = 0,
+                        requiredCalls = repeatCallsConfig.requiredCalls,
+                        windowMinutes = repeatCallsConfig.windowMinutes,
+                        explanation = "Caller is not in selected people for repeat calls."
+                    )
+                } else {
+                    val eval = tracker.recordAndEvaluate(
+                        rawPhoneNumber = normalized,
+                        requiredCalls = repeatCallsConfig.requiredCalls,
+                        windowMinutes = repeatCallsConfig.windowMinutes,
+                        timestampMillis = timestampMillis
+                    )
+                    eval.copy(
+                        matchedRuleName = matchingRule.name,
+                        isPerPersonRule = true
+                    )
+                }
+            }
+        }
     }
 }

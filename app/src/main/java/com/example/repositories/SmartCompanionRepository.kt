@@ -13,6 +13,7 @@ import com.example.models.EventCategory
 import com.example.models.FocusSessionRecord
 import com.example.models.NotificationStat
 import com.example.models.PriorityContact
+import com.example.models.RepeatCallScope
 import com.example.models.RepeatCallerRule
 import com.example.models.RoutineLogEntry
 import com.example.models.SimulationContextState
@@ -77,8 +78,8 @@ class SmartCompanionRepository(
         db.repeatCallerRuleDao().deleteById(id)
     }
 
-    suspend fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int) {
-        prefs.setRepeatCallsConfig(isEnabled, requiredCalls, windowMinutes)
+    suspend fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int, scope: RepeatCallScope) {
+        prefs.setRepeatCallsConfig(isEnabled, requiredCalls, windowMinutes, scope)
     }
 
     suspend fun ensureSeeded() {

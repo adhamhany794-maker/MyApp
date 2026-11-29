@@ -43,6 +43,7 @@ import com.example.models.InterruptionType
 import com.example.models.NotificationStat
 import com.example.models.PriorityContact
 import com.example.models.RepeatCallEvaluation
+import com.example.models.RepeatCallScope
 import com.example.models.RepeatCallerRule
 import com.example.models.RepeatCallsConfig
 import com.example.models.RoutineLogEntry
@@ -115,6 +116,7 @@ data class SmartCompanionUiState(
     val profiles: List<SmartProfile> = emptyList(),
     val routines: List<SmartRoutine> = emptyList(),
     val contacts: List<PriorityContact> = emptyList(),
+    val repeatCallerRules: List<RepeatCallerRule> = emptyList(),
     val activityEvents: List<ActivityEvent> = emptyList(),
     val focusSessions: List<FocusSessionRecord> = emptyList(),
     val notificationStats: List<NotificationStat> = emptyList(),
@@ -174,14 +176,21 @@ class SmartCompanionViewModel(
 
     private var focusTimerJob: Job? = null
 
+    private val contactsAndRulesFlow = combine(
+        repository.contacts,
+        repository.repeatCallerRules
+    ) { contacts, rules ->
+        contacts to rules
+    }
+
     private val coreDataFlow = combine(
         repository.preferences,
         repository.profiles,
         repository.routines,
-        repository.contacts,
+        contactsAndRulesFlow,
         repository.activityEvents
-    ) { prefs, profiles, routines, contacts, events ->
-        CoreBundle(prefs, profiles, routines, contacts, events)
+    ) { prefs, profiles, routines, contactsAndRules, events ->
+        CoreBundle(prefs, profiles, routines, contactsAndRules.first, contactsAndRules.second, events)
     }
 
     private val secondaryDataFlow = combine(
@@ -237,6 +246,7 @@ class SmartCompanionViewModel(
             profiles = core.profiles,
             routines = core.routines,
             contacts = core.contacts,
+            repeatCallerRules = core.repeatCallerRules,
             activityEvents = core.events,
             focusSessions = sec.focusSessions,
             notificationStats = sec.notificationStats,
@@ -2244,11 +2254,43 @@ class SmartCompanionViewModel(
         viewModelScope.launch { repository.setConflictPolicy(policy) }
     }
 
-    fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int) {
+    @JvmOverloads
+    fun setRepeatCallsConfig(
+        isEnabled: Boolean,
+        requiredCalls: Int,
+        windowMinutes: Int,
+        scope: RepeatCallScope = uiState.value.preferences.repeatCallsConfig.scope
+    ) {
+        val safeCalls = requiredCalls.coerceIn(2, 20)
+        val safeWindow = windowMinutes.coerceIn(1, 120)
         viewModelScope.launch {
-            repository.setRepeatCallsConfig(isEnabled, requiredCalls, windowMinutes)
+            repository.setRepeatCallsConfig(isEnabled, safeCalls, safeWindow, scope)
             showBanner(if (isArabic()) "تم تحديث إعدادات المكالمات المتكررة" else "Updated repeat calls settings")
         }
+    }
+
+    @JvmOverloads
+    fun savePickedRepeatCallPerson(name: String, phoneNumber: String, systemContactId: String = "") {
+        val cleanPhone = phoneNumber.trim()
+        if (cleanPhone.isBlank()) return
+        val existing = uiState.value.repeatCallerRules.firstOrNull {
+            EmergencyPhoneNumberUtils.numbersMatch(it.phoneNumber, cleanPhone)
+        }
+        if (existing != null) {
+            showBanner(
+                if (isArabic()) "'${existing.name}' مضاف بالفعل في قائمة الأشخاص المحددين"
+                else "'${existing.name}' is already in selected people"
+            )
+            return
+        }
+        val config = uiState.value.preferences.repeatCallsConfig
+        saveRepeatCallerRule(
+            name = name,
+            phoneNumber = cleanPhone,
+            requiredCalls = config.requiredCalls,
+            windowMinutes = config.windowMinutes,
+            systemContactId = systemContactId
+        )
     }
 
     fun saveRepeatCallerRule(name: String, phoneNumber: String, requiredCalls: Int, windowMinutes: Int, systemContactId: String = "") {
@@ -2257,14 +2299,14 @@ class SmartCompanionViewModel(
             val rule = RepeatCallerRule(
                 id = "rule_${UUID.randomUUID().toString().take(8)}",
                 name = cleanName,
-                phoneNumber = phoneNumber,
+                phoneNumber = phoneNumber.trim(),
                 requiredCalls = requiredCalls.coerceAtLeast(1),
                 windowMinutes = windowMinutes.coerceAtLeast(1),
                 isEnabled = true,
                 systemContactId = systemContactId
             )
             repository.upsertRepeatCallerRule(rule)
-            showBanner(if (isArabic()) "تم حفظ قاعدة المكالمات لـ '$cleanName'" else "Saved rule for '$cleanName'")
+            showBanner(if (isArabic()) "تم حفظ '$cleanName' في قائمة المكالمات المتكررة" else "Added '$cleanName' to repeat calls")
         }
     }
 
@@ -2568,6 +2610,7 @@ class SmartCompanionViewModel(
         val profiles: List<SmartProfile>,
         val routines: List<SmartRoutine>,
         val contacts: List<PriorityContact>,
+        val repeatCallerRules: List<RepeatCallerRule>,
         val events: List<ActivityEvent>
     )
 

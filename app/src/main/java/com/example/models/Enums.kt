@@ -149,3 +149,8 @@ enum class RoutineLogEventType {
     NO_ACTION
 }
 
+enum class RepeatCallScope {
+    EVERYONE,
+    SELECTED_PEOPLE
+}
+

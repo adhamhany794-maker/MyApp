@@ -59,12 +59,11 @@ class IncomingCallStateReceiver : BroadcastReceiver() {
                         return@launch
                     }
 
-                    val tracker = RepeatCallTracker()
                     val eval = RepeatCallPolicyResolver.resolveAndEvaluate(
                         rawPhoneNumber = incomingNumber,
                         repeatCallsConfig = preferences.repeatCallsConfig,
                         repeatCallerRules = repeatRules,
-                        tracker = tracker
+                        tracker = SharedRepeatCallTracker.tracker
                     )
 
                     if (eval.isAllowed) {

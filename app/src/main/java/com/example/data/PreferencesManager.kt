@@ -12,6 +12,7 @@ import com.example.models.AppLanguage
 import com.example.models.ConflictResolutionPolicy
 import com.example.models.DayFilter
 import com.example.models.PhoneSnapshot
+import com.example.models.RepeatCallScope
 import com.example.models.RepeatCallsConfig
 import com.example.models.SimulatedActivity
 import com.example.models.SimulatedLocation
@@ -76,6 +77,7 @@ class PreferencesManager(private val context: Context) {
         val REPEAT_CALLS_ENABLED = booleanPreferencesKey("repeat_calls_enabled")
         val REPEAT_CALLS_COUNT = intPreferencesKey("repeat_calls_count")
         val REPEAT_CALLS_WINDOW_MINUTES = intPreferencesKey("repeat_calls_window_minutes")
+        val REPEAT_CALLS_SCOPE = stringPreferencesKey("repeat_calls_scope")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.dataStore.data.map { prefs ->
@@ -107,16 +109,18 @@ class PreferencesManager(private val context: Context) {
             repeatCallsConfig = RepeatCallsConfig(
                 isEnabled = prefs[Keys.REPEAT_CALLS_ENABLED] ?: false,
                 requiredCalls = prefs[Keys.REPEAT_CALLS_COUNT] ?: 2,
-                windowMinutes = prefs[Keys.REPEAT_CALLS_WINDOW_MINUTES] ?: 15
+                windowMinutes = prefs[Keys.REPEAT_CALLS_WINDOW_MINUTES] ?: 15,
+                scope = enumOrDefault(prefs[Keys.REPEAT_CALLS_SCOPE], RepeatCallScope.EVERYONE)
             )
         )
     }
 
-    suspend fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int) {
+    suspend fun setRepeatCallsConfig(isEnabled: Boolean, requiredCalls: Int, windowMinutes: Int, scope: RepeatCallScope) {
         context.dataStore.edit { prefs ->
             prefs[Keys.REPEAT_CALLS_ENABLED] = isEnabled
             prefs[Keys.REPEAT_CALLS_COUNT] = requiredCalls
             prefs[Keys.REPEAT_CALLS_WINDOW_MINUTES] = windowMinutes
+            prefs[Keys.REPEAT_CALLS_SCOPE] = scope.name
         }
     }
 

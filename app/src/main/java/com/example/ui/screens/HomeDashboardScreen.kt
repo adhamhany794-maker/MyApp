@@ -30,20 +30,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PauseCircleOutline
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +54,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -81,6 +85,8 @@ import com.example.automation.PhoneContactPickerResolver
 import com.example.automation.PickedPhoneContact
 import com.example.models.ContactPriority
 import com.example.models.PriorityContact
+import com.example.models.RepeatCallScope
+import com.example.models.RepeatCallerRule
 import com.example.ui.components.CompanionCard
 import com.example.ui.components.ConfirmActionDialog
 import com.example.ui.components.FeatureExplanationDialog
@@ -125,6 +131,7 @@ fun HomeDashboardScreen(
     var showContactsDeniedDialog by remember { mutableStateOf(false) }
     var showWriteContactsRationaleDialog by remember { mutableStateOf(false) }
     var pendingPickedContact by remember { mutableStateOf<PickedPhoneContact?>(null) }
+    var pendingPickTarget by remember { mutableStateOf(HomeContactPickTarget.EMERGENCY_CONTACT) }
     var deletingContact by remember { mutableStateOf<PriorityContact?>(null) }
 
     val writeContactsPermissionLauncher = rememberLauncherForActivityResult(
@@ -146,19 +153,27 @@ fun HomeDashboardScreen(
         if (uri != null) {
             val picked = PhoneContactPickerResolver.resolveFromUri(context.contentResolver, uri)
             if (picked != null && picked.phoneNumber.isNotBlank()) {
-                val writeGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.WRITE_CONTACTS
-                ) == PackageManager.PERMISSION_GRANTED
-                if (writeGranted) {
-                    viewModel.savePickedPhoneContact(
+                if (pendingPickTarget == HomeContactPickTarget.REPEAT_CALL_PERSON) {
+                    viewModel.savePickedRepeatCallPerson(
                         name = picked.name,
                         phoneNumber = picked.phoneNumber,
                         systemContactId = picked.systemContactId
                     )
                 } else {
-                    pendingPickedContact = picked
-                    showWriteContactsRationaleDialog = true
+                    val writeGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.WRITE_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (writeGranted) {
+                        viewModel.savePickedPhoneContact(
+                            name = picked.name,
+                            phoneNumber = picked.phoneNumber,
+                            systemContactId = picked.systemContactId
+                        )
+                    } else {
+                        pendingPickedContact = picked
+                        showWriteContactsRationaleDialog = true
+                    }
                 }
             } else if (picked != null) {
                 viewModel.notifyPickedContactMissingPhoneNumber(picked.name)
@@ -176,7 +191,8 @@ fun HomeDashboardScreen(
         }
     }
 
-    fun startPickPhoneContactFlow() {
+    fun startPickPhoneContactFlow(target: HomeContactPickTarget = HomeContactPickTarget.EMERGENCY_CONTACT) {
+        pendingPickTarget = target
         val readGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.READ_CONTACTS
@@ -412,39 +428,226 @@ fun HomeDashboardScreen(
                             .fillMaxWidth()
                             .testTag("repeat_calls_card")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.repeatCallsTitle,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = if (repeatConfig.isEnabled) {
-                                        strings.repeatCallsConfigSummary(repeatConfig.requiredCalls, repeatConfig.windowMinutes)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.repeatCallsTitle,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    val scopeText = if (repeatConfig.scope == RepeatCallScope.EVERYONE) {
+                                        strings.repeatCallsScopeEveryone
                                     } else {
-                                        strings.repeatCallsSubtitle
+                                        strings.repeatCallsScopeSelected
+                                    }
+                                    val summaryText = if (repeatConfig.isEnabled) {
+                                        "${strings.repeatCallsConfigSummary(repeatConfig.requiredCalls, repeatConfig.windowMinutes)} • $scopeText"
+                                    } else {
+                                        "${strings.repeatCallsOffLabel} • ${strings.repeatCallsConfigSummary(repeatConfig.requiredCalls, repeatConfig.windowMinutes)}"
+                                    }
+                                    Text(
+                                        text = summaryText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("repeat_calls_summary")
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Switch(
+                                    checked = repeatConfig.isEnabled,
+                                    onCheckedChange = { enabled ->
+                                        viewModel.setRepeatCallsConfig(
+                                            isEnabled = enabled,
+                                            requiredCalls = repeatConfig.requiredCalls,
+                                            windowMinutes = repeatConfig.windowMinutes,
+                                            scope = repeatConfig.scope
+                                        )
                                     },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    modifier = Modifier.testTag("repeat_calls_switch")
                                 )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            androidx.compose.material3.Switch(
-                                checked = repeatConfig.isEnabled,
-                                onCheckedChange = { enabled ->
-                                    viewModel.setRepeatCallsConfig(enabled, repeatConfig.requiredCalls, repeatConfig.windowMinutes)
-                                },
-                                modifier = Modifier.testTag("repeat_calls_switch")
-                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                            // N (calls) and M (minutes) steppers
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                RepeatCallStepperRow(
+                                    label = strings.repeatCallsCountLabel,
+                                    valueText = "${repeatConfig.requiredCalls}",
+                                    canDecrement = repeatConfig.requiredCalls > 2,
+                                    canIncrement = repeatConfig.requiredCalls < 20,
+                                    onDecrement = {
+                                        viewModel.setRepeatCallsConfig(
+                                            isEnabled = repeatConfig.isEnabled,
+                                            requiredCalls = (repeatConfig.requiredCalls - 1).coerceAtLeast(2),
+                                            windowMinutes = repeatConfig.windowMinutes,
+                                            scope = repeatConfig.scope
+                                        )
+                                    },
+                                    onIncrement = {
+                                        viewModel.setRepeatCallsConfig(
+                                            isEnabled = repeatConfig.isEnabled,
+                                            requiredCalls = (repeatConfig.requiredCalls + 1).coerceAtMost(20),
+                                            windowMinutes = repeatConfig.windowMinutes,
+                                            scope = repeatConfig.scope
+                                        )
+                                    },
+                                    decrementTag = "repeat_calls_count_dec",
+                                    incrementTag = "repeat_calls_count_inc",
+                                    valueTag = "repeat_calls_count_value",
+                                    strings = strings
+                                )
+
+                                RepeatCallStepperRow(
+                                    label = strings.repeatCallsWindowLabel,
+                                    valueText = "${repeatConfig.windowMinutes} ${strings.repeatCallsMinutesUnit}",
+                                    canDecrement = repeatConfig.windowMinutes > 1,
+                                    canIncrement = repeatConfig.windowMinutes < 120,
+                                    onDecrement = {
+                                        viewModel.setRepeatCallsConfig(
+                                            isEnabled = repeatConfig.isEnabled,
+                                            requiredCalls = repeatConfig.requiredCalls,
+                                            windowMinutes = (repeatConfig.windowMinutes - 1).coerceAtLeast(1),
+                                            scope = repeatConfig.scope
+                                        )
+                                    },
+                                    onIncrement = {
+                                        viewModel.setRepeatCallsConfig(
+                                            isEnabled = repeatConfig.isEnabled,
+                                            requiredCalls = repeatConfig.requiredCalls,
+                                            windowMinutes = (repeatConfig.windowMinutes + 1).coerceAtMost(120),
+                                            scope = repeatConfig.scope
+                                        )
+                                    },
+                                    decrementTag = "repeat_calls_window_dec",
+                                    incrementTag = "repeat_calls_window_inc",
+                                    valueTag = "repeat_calls_window_value",
+                                    strings = strings
+                                )
+                            }
+
+                            // Scope choice: Everyone vs Selected people
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.repeatCallsScopeLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = repeatConfig.scope == RepeatCallScope.EVERYONE,
+                                        onClick = {
+                                            viewModel.setRepeatCallsConfig(
+                                                isEnabled = repeatConfig.isEnabled,
+                                                requiredCalls = repeatConfig.requiredCalls,
+                                                windowMinutes = repeatConfig.windowMinutes,
+                                                scope = RepeatCallScope.EVERYONE
+                                            )
+                                        },
+                                        label = { Text(strings.repeatCallsScopeEveryone) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("repeat_calls_scope_everyone")
+                                    )
+                                    FilterChip(
+                                        selected = repeatConfig.scope == RepeatCallScope.SELECTED_PEOPLE,
+                                        onClick = {
+                                            viewModel.setRepeatCallsConfig(
+                                                isEnabled = repeatConfig.isEnabled,
+                                                requiredCalls = repeatConfig.requiredCalls,
+                                                windowMinutes = repeatConfig.windowMinutes,
+                                                scope = RepeatCallScope.SELECTED_PEOPLE
+                                            )
+                                        },
+                                        label = { Text(strings.repeatCallsScopeSelected) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("repeat_calls_scope_selected")
+                                    )
+                                }
+                            }
+
+                            if (repeatConfig.scope == RepeatCallScope.SELECTED_PEOPLE) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("repeat_calls_selected_section")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${strings.repeatCallsScopeSelected} (${state.repeatCallerRules.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        FilledTonalIconButton(
+                                            onClick = {
+                                                startPickPhoneContactFlow(HomeContactPickTarget.REPEAT_CALL_PERSON)
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("repeat_calls_add_person_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Add,
+                                                contentDescription = strings.repeatCallsAddPersonDesc
+                                            )
+                                        }
+                                    }
+
+                                    if (state.repeatCallerRules.isEmpty()) {
+                                        Text(
+                                            text = strings.repeatCallsSelectedEmpty,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("repeat_calls_selected_empty")
+                                        )
+                                    } else {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.testTag("repeat_calls_selected_list")
+                                        ) {
+                                            state.repeatCallerRules.forEach { rule ->
+                                                RepeatCallSelectedPersonRow(
+                                                    rule = rule,
+                                                    deleteContentDesc = strings.delete,
+                                                    onDelete = { viewModel.deleteRepeatCallerRule(rule.id) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -910,4 +1113,132 @@ private fun HomeFeatureCard(
         }
     }
 }
+
+private enum class HomeContactPickTarget {
+    EMERGENCY_CONTACT,
+    REPEAT_CALL_PERSON
+}
+
+@Composable
+private fun RepeatCallStepperRow(
+    label: String,
+    valueText: String,
+    canDecrement: Boolean,
+    canIncrement: Boolean,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    decrementTag: String,
+    incrementTag: String,
+    valueTag: String,
+    strings: AppStrings
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FilledTonalIconButton(
+                onClick = onDecrement,
+                enabled = canDecrement,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag(decrementTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = if (strings.isArabic) "إنقاص $label" else "Decrease $label"
+                )
+            }
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMonoFamily),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .padding(horizontal = 4.dp)
+                    .testTag(valueTag)
+            )
+            FilledTonalIconButton(
+                onClick = onIncrement,
+                enabled = canIncrement,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag(incrementTag)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = if (strings.isArabic) "زيادة $label" else "Increase $label"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepeatCallSelectedPersonRow(
+    rule: RepeatCallerRule,
+    deleteContentDesc: String,
+    onDelete: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("repeat_person_row_${rule.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = rule.name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = rule.phoneNumber,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("delete_repeat_person_${rule.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = deleteContentDesc,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
 

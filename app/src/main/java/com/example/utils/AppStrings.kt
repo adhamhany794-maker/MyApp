@@ -341,6 +341,12 @@ abstract class AppStrings {
     abstract val repeatCallsPerPersonDialogTitle: String
     abstract val repeatCallsPerPersonDialogConfirm: String
     abstract val repeatCallsDeletedMsg: String
+    abstract val repeatCallsScopeLabel: String
+    abstract val repeatCallsScopeEveryone: String
+    abstract val repeatCallsScopeSelected: String
+    abstract val repeatCallsMinutesUnit: String
+    abstract val repeatCallsSelectedEmpty: String
+    abstract val repeatCallsAddPersonDesc: String
 
     // Notification Intelligence
     abstract val notifSubtitle: String
@@ -1088,7 +1094,13 @@ private object EnglishAppStrings : AppStrings() {
     override val repeatCallsBadge: (Int) -> String = { calls -> "Rings on call #$calls" }
     override val repeatCallsPerPersonDialogTitle = "Set Repeat Call Rule"
     override val repeatCallsPerPersonDialogConfirm = "Save Rule"
-    override val repeatCallsDeletedMsg = "Deleted repeat call rule."
+    override val repeatCallsDeletedMsg = "Removed from repeat calls list."
+    override val repeatCallsScopeLabel = "Who can bypass"
+    override val repeatCallsScopeEveryone = "Everyone"
+    override val repeatCallsScopeSelected = "Selected people"
+    override val repeatCallsMinutesUnit = "min"
+    override val repeatCallsSelectedEmpty = "No people selected yet. Tap + to add from phone contacts."
+    override val repeatCallsAddPersonDesc = "Add person from phone contacts"
 
     override val notifSubtitle = "Synthetic demonstration data — does not read real OS notifications."
     override val simulatedAlertsLabel = "Simulated Alerts"
@@ -1564,7 +1576,13 @@ private object ArabicAppStrings : AppStrings() {
     override val repeatCallsBadge: (Int) -> String = { calls -> "هيرن في الرنة رقم $calls" }
     override val repeatCallsPerPersonDialogTitle = "تحديد قاعدة المكالمات المتكررة"
     override val repeatCallsPerPersonDialogConfirm = "حفظ القاعدة"
-    override val repeatCallsDeletedMsg = "تم حذف قاعدة المكالمات المتكررة."
+    override val repeatCallsDeletedMsg = "تمت الإزالة من قائمة المكالمات المتكررة."
+    override val repeatCallsScopeLabel = "نطاق السماح"
+    override val repeatCallsScopeEveryone = "الجميع"
+    override val repeatCallsScopeSelected = "أشخاص محددون"
+    override val repeatCallsMinutesUnit = "د"
+    override val repeatCallsSelectedEmpty = "لم يتم اختيار أشخاص بعد. اضغط + للإضافة من جهات اتصال الهاتف."
+    override val repeatCallsAddPersonDesc = "إضافة شخص من جهات اتصال الهاتف"
 
     override val notifSubtitle = "بيانات تجريبية محاكاة — لا يقرأ التطبيق إشعارات النظام الحقيقية."
     override val simulatedAlertsLabel = "تنبيهات محاكاة"

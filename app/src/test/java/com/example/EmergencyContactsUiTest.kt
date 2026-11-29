@@ -3,6 +3,8 @@ package com.example
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -20,6 +22,8 @@ import com.example.models.AppLanguage
 import com.example.models.ContactPriority
 import com.example.models.InterruptionType
 import com.example.models.PriorityContact
+import com.example.models.RepeatCallScope
+import com.example.models.RepeatCallerRule
 import com.example.models.SoundMode
 import com.example.repositories.SmartCompanionRepository
 import com.example.simulation.PhoneControlGateway
@@ -267,6 +271,112 @@ class EmergencyContactsUiTest {
             composeRule.onNodeWithTag("notif_access_granted_badge").assertIsDisplayed()
             composeRule.onNodeWithText(arStrings.notifAccessActiveTitle).assertIsDisplayed()
             composeRule.onNodeWithTag("notif_access_warning_banner").assertDoesNotExist()
+        } finally {
+            store.clear()
+            runBlocking { prefs.resetDefaults(preserveOnboarding = false) }
+            db.close()
+        }
+    }
+
+    @Test
+    fun `HomeDashboardScreen repeat_calls_card configures N, M, scope, and selected people via phone contacts`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val prefs = PreferencesManager(context)
+        val repository = SmartCompanionRepository(db, prefs)
+        runBlocking {
+            prefs.setLanguage(AppLanguage.ENGLISH)
+            repository.upsertRepeatCallerRule(
+                RepeatCallerRule(
+                    id = "rule_ui_1",
+                    name = "Tariq",
+                    phoneNumber = "01077778888",
+                    requiredCalls = 2,
+                    windowMinutes = 15,
+                    isEnabled = true
+                )
+            )
+        }
+        val store = androidx.lifecycle.ViewModelStore()
+        val viewModel = androidx.lifecycle.ViewModelProvider(
+            store,
+            SmartCompanionViewModel.Factory(
+                repository = repository,
+                phoneControlManager = PhoneControlManager(InertGateway()),
+                routineBackupStore = InMemoryRoutineStateBackupStore(),
+                alarmScheduler = NoOpRoutineAlarmScheduler()
+            )
+        )[SmartCompanionViewModel::class.java]
+        val enStrings = stringsFor(AppLanguage.ENGLISH)
+
+        try {
+            composeRule.setContent {
+                val liveState by viewModel.uiState.collectAsState()
+                SmartCompanionTheme(language = AppLanguage.ENGLISH) {
+                    HomeDashboardScreen(
+                        state = liveState,
+                        strings = enStrings,
+                        viewModel = viewModel,
+                        onNavigate = {}
+                    )
+                }
+            }
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.isReady && viewModel.uiState.value.repeatCallerRules.isNotEmpty()
+            }
+
+            composeRule.onNodeWithTag("home_screen_list")
+                .performScrollToNode(hasTestTag("repeat_calls_card"))
+            composeRule.onNodeWithTag("repeat_calls_card").assertIsDisplayed()
+            composeRule.onNodeWithTag("repeat_calls_switch").assertIsDisplayed()
+            composeRule.onNodeWithTag("repeat_calls_summary").assertIsDisplayed()
+            composeRule.onNodeWithText("Allow after 2 calls within 15 minutes", substring = true).assertIsDisplayed()
+
+            // Adjust N (2 -> 3) and M (15 -> 16) via steppers
+            composeRule.onNodeWithTag("repeat_calls_count_inc").performClick()
+            composeRule.onNodeWithTag("repeat_calls_window_inc").performClick()
+
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                val cfg = viewModel.uiState.value.preferences.repeatCallsConfig
+                cfg.requiredCalls == 3 && cfg.windowMinutes == 16
+            }
+            composeRule.onNodeWithText("Allow after 3 calls within 16 minutes", substring = true).assertIsDisplayed()
+
+            // Initially Everyone scope -> selected list hidden
+            composeRule.onNodeWithTag("repeat_calls_selected_section").assertDoesNotExist()
+
+            // Switch to Selected people -> selected list + "+" phone picker + delete button visible
+            composeRule.onNodeWithTag("repeat_calls_scope_selected").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.preferences.repeatCallsConfig.scope == RepeatCallScope.SELECTED_PEOPLE
+            }
+            composeRule.onNodeWithTag("home_screen_list")
+                .performScrollToNode(hasTestTag("repeat_calls_selected_section"))
+            composeRule.onNodeWithTag("repeat_calls_selected_section").assertIsDisplayed()
+            composeRule.onNodeWithTag("repeat_calls_add_person_btn").assertIsDisplayed()
+            composeRule.onNodeWithTag("repeat_person_row_rule_ui_1").assertIsDisplayed()
+
+            // Tapping "+" triggers phone contact picker flow (no manual text input fields)
+            composeRule.onNodeWithTag("repeat_calls_add_person_btn").performClick()
+            composeRule.onNodeWithTag("read_contacts_rationale_dialog").assertIsDisplayed()
+            composeRule.onNodeWithTag("dismiss_read_contacts_rationale_btn").performClick()
+
+            // Delete button removes selected person
+            composeRule.onNodeWithTag("delete_repeat_person_rule_ui_1").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.repeatCallerRules.isEmpty()
+            }
+            composeRule.onNodeWithTag("repeat_calls_selected_empty").assertIsDisplayed()
+
+            // Switch back to Everyone
+            composeRule.onNodeWithTag("repeat_calls_scope_everyone").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000) {
+                viewModel.uiState.value.preferences.repeatCallsConfig.scope == RepeatCallScope.EVERYONE
+            }
+            composeRule.onNodeWithTag("repeat_calls_selected_section").assertDoesNotExist()
         } finally {
             store.clear()
             runBlocking { prefs.resetDefaults(preserveOnboarding = false) }
