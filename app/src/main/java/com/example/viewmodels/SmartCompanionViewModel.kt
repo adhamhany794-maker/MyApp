@@ -16,12 +16,16 @@ import com.example.automation.EmergencyBypassController
 import com.example.automation.EmergencyPhoneNumberUtils
 import com.example.automation.InMemoryEmergencyBypassBackupStore
 import com.example.automation.InMemoryRoutineStateBackupStore
+import com.example.automation.LocationPermissionFallbackResolver
 import com.example.automation.NoOpRoutineAlarmScheduler
+import com.example.automation.NoOpRoutineGeofenceScheduler
 import com.example.automation.PhoneContactPickerResolver
 import com.example.automation.RepeatCallPolicyResolver
 import com.example.automation.RepeatCallTracker
 import com.example.automation.RoutineAlarmCalculator
 import com.example.automation.RoutineAlarmSchedulerGateway
+import com.example.automation.RoutineGeofenceMapper
+import com.example.automation.RoutineGeofenceSchedulerGateway
 import com.example.automation.RoutinePhoneController
 import com.example.automation.RoutineStateBackupStore
 import com.example.automation.SavedPhoneBackup
@@ -155,7 +159,8 @@ class SmartCompanionViewModel(
     private val alarmScheduler: RoutineAlarmSchedulerGateway = NoOpRoutineAlarmScheduler(),
     private val onDndPermissionMissingNotification: (routineName: String, isArabic: Boolean) -> Unit = { _, _ -> },
     private val emergencyBypassBackupStore: EmergencyBypassBackupStore = InMemoryEmergencyBypassBackupStore(),
-    private val onStarEmergencyContact: (contact: PriorityContact, starred: Boolean) -> Boolean = { _, _ -> false }
+    private val onStarEmergencyContact: (contact: PriorityContact, starred: Boolean) -> Boolean = { _, _ -> false },
+    private val geofenceScheduler: RoutineGeofenceSchedulerGateway = NoOpRoutineGeofenceScheduler()
 ) : ViewModel() {
 
     private val routinePhoneController = RoutinePhoneController(phoneControlManager, routineBackupStore)
@@ -366,6 +371,7 @@ class SmartCompanionViewModel(
 
     private fun rescheduleRoutinesInternal(routines: List<SmartRoutine>): Boolean {
         val result = alarmScheduler.rescheduleAll(routines)
+        geofenceScheduler.syncGeofences(routines)
         _exactAlarmDeniedNotice.value = result.exactAlarmPermissionDenied
         phoneControlManager.refreshPermissionAndDeviceState()
         return result.exactAlarmPermissionDenied
@@ -850,7 +856,15 @@ class SmartCompanionViewModel(
     ): Boolean {
         val current = uiState.value
         val appStrings = stringsFor(current.preferences.language)
-        val localizedRoutineName = appStrings.localizedRoutineName(routine)
+        val locationPermissionDenied = RoutineGeofenceMapper.isLocationTrigger(routine.trigger.type) &&
+            routine.trigger.hasRealPlace &&
+            (!geofenceScheduler.hasForegroundLocationPermission() || !geofenceScheduler.hasBackgroundLocationPermission())
+        val effectiveRoutine = if (locationPermissionDenied) {
+            LocationPermissionFallbackResolver.applyPermissionDeniedFallback(routine)
+        } else {
+            routine
+        }
+        val localizedRoutineName = appStrings.localizedRoutineName(effectiveRoutine)
         val permStateBeforeSave = phoneControlManager.refreshPermissionAndDeviceState()
         val missingDndBeforeSave = !permStateBeforeSave.hasDndAccess
         val missingExactBeforeSave = !(permStateBeforeSave.canScheduleExactAlarms && alarmScheduler.canScheduleExactAlarms())
@@ -858,33 +872,36 @@ class SmartCompanionViewModel(
             _exactAlarmDeniedNotice.value = true
         }
 
-        repository.upsertRoutine(routine)
+        repository.upsertRoutine(effectiveRoutine)
         _routineDraftFromAssistant.value = null
         repository.logEvent(
             title = if (isArabic()) "تم حفظ الروتين: $localizedRoutineName" else "Saved Routine: $localizedRoutineName",
             category = EventCategory.ROUTINE,
             triggerSource = if (isArabic()) "منشئ القواعد" else "Visual Rule Builder",
-            result = routine.trigger.summary,
-            explanation = "Rule saved with ${routine.actions.size} actions and ${routine.exceptions.size} exceptions.",
+            result = effectiveRoutine.trigger.summary,
+            explanation = "Rule saved with ${effectiveRoutine.actions.size} actions and ${effectiveRoutine.exceptions.size} exceptions.",
             relatedRoutineName = localizedRoutineName
         )
         val allRoutines = repository.getAllRoutinesOnce()
         val exactDenied = rescheduleRoutinesInternal(allRoutines) || missingExactBeforeSave
+        if (locationPermissionDenied) {
+            showBanner(appStrings.locationPermissionDeniedFallbackMsg)
+        }
 
-        if (startImmediately && routine.isEnabled) {
+        if (startImmediately && effectiveRoutine.isEnabled) {
             val state = uiState.value
             // 1. Apply real phone control BEFORE the simulation banner
             val realOutcome = applyRealPhoneControlForRoutine(
-                routine = routine,
+                routine = effectiveRoutine,
                 profiles = state.profiles,
                 scheduleEndAlarm = true,
                 showMissingDndBanner = false
             )
             _activePhoneBackup.value = routineBackupStore.getBackup()
 
-            val routinesWithSaved = state.routines.filterNot { it.id == routine.id } + routine
+            val routinesWithSaved = state.routines.filterNot { it.id == effectiveRoutine.id } + effectiveRoutine
             val output = simulationEngine.evaluate(
-                event = SimulationEvent.ManualRoutine(routine.id),
+                event = SimulationEvent.ManualRoutine(effectiveRoutine.id),
                 routines = routinesWithSaved,
                 profiles = state.profiles,
                 context = state.preferences.simulatedContext,
@@ -1080,6 +1097,7 @@ class SmartCompanionViewModel(
             repository.upsertRoutine(updated)
             if (!updated.isEnabled) {
                 alarmScheduler.cancelRoutineAlarms(updated.id)
+                geofenceScheduler.removeGeofence(updated.id)
                 val backup = routineBackupStore.getBackup()
                 if (backup != null && backup.activeRoutineIds.contains(updated.id)) {
                     val outcome = routinePhoneController.applyRoutineEnd(updated.id, localizedName, ar)
@@ -1160,6 +1178,7 @@ class SmartCompanionViewModel(
     fun deleteRoutine(routine: SmartRoutine) {
         viewModelScope.launch {
             alarmScheduler.cancelRoutineAlarms(routine.id)
+            geofenceScheduler.removeGeofence(routine.id)
             repository.deleteRoutine(routine.id)
             rescheduleRoutinesInternal(repository.getAllRoutinesOnce())
             repository.logEvent(
@@ -2700,7 +2719,8 @@ class SmartCompanionViewModel(
         private val alarmScheduler: RoutineAlarmSchedulerGateway = NoOpRoutineAlarmScheduler(),
         private val onDndPermissionMissingNotification: (routineName: String, isArabic: Boolean) -> Unit = { _, _ -> },
         private val emergencyBypassBackupStore: EmergencyBypassBackupStore = InMemoryEmergencyBypassBackupStore(),
-        private val onStarEmergencyContact: (contact: PriorityContact, starred: Boolean) -> Boolean = { _, _ -> false }
+        private val onStarEmergencyContact: (contact: PriorityContact, starred: Boolean) -> Boolean = { _, _ -> false },
+        private val geofenceScheduler: RoutineGeofenceSchedulerGateway = NoOpRoutineGeofenceScheduler()
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2712,7 +2732,8 @@ class SmartCompanionViewModel(
                 alarmScheduler = alarmScheduler,
                 onDndPermissionMissingNotification = onDndPermissionMissingNotification,
                 emergencyBypassBackupStore = emergencyBypassBackupStore,
-                onStarEmergencyContact = onStarEmergencyContact
+                onStarEmergencyContact = onStarEmergencyContact,
+                geofenceScheduler = geofenceScheduler
             ) as T
         }
     }

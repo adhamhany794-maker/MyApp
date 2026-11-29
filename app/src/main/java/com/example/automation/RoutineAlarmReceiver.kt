@@ -46,10 +46,6 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
 
         val appPrefs = repository.preferences.first()
         val isArabic = appPrefs.language == AppLanguage.ARABIC
-        val routine = repository.getRoutineById(routineId)
-        val profiles = repository.getAllProfilesOnce()
-        val contacts = repository.getAllContactsOnce()
-        val hasEmergencyContacts = contacts.any { it.priorityLevel == ContactPriority.EMERGENCY }
 
         val phoneControlManager = PhoneControlManager(AndroidPhoneControlGateway(context))
         val backupStore = SharedPreferencesRoutineStateBackupStore(context)
@@ -58,79 +54,28 @@ class RoutineAlarmReceiver : BroadcastReceiver() {
 
         when (eventType) {
             AndroidRoutineAlarmScheduler.EVENT_START -> {
-                if (routine != null && routine.isEnabled && !appPrefs.isAutomationPaused) {
-                    val outcome = controller.applyRoutineStart(
-                        routine = routine,
-                        profiles = profiles,
-                        isArabic = isArabic,
-                        timestampMillis = nowMillis,
-                        hasEmergencyContacts = hasEmergencyContacts
-                    )
-                    repository.addRoutineLog(outcome.logEntry)
-                    repository.upsertRoutine(
-                        routine.copy(
-                            executionCount = routine.executionCount + 1,
-                            lastExecutionResult = outcome.logEntry.note,
-                            lastExecutedAtMillis = nowMillis
-                        )
-                    )
-                    repository.logEvent(
-                        title = if (isArabic) "بدء روتين: ${routine.name}" else "Routine Started: ${routine.name}",
-                        category = EventCategory.ROUTINE,
-                        triggerSource = "Exact Alarm",
-                        result = outcome.logEntry.note,
-                        explanation = outcome.logEntry.note,
-                        relatedRoutineName = routine.name
-                    )
-                    if (outcome.permissionRequired) {
-                        RoutineNotificationHelper.showDndPermissionRequiredNotification(
-                            context = context,
-                            routineName = routine.name,
-                            isArabic = isArabic
-                        )
-                    }
-                }
+                RoutineExecutionHandler.executeStart(
+                    context = context,
+                    repository = repository,
+                    controller = controller,
+                    routineId = routineId,
+                    isArabic = isArabic,
+                    isAutomationPaused = appPrefs.isAutomationPaused,
+                    triggerSource = "Exact Alarm",
+                    nowMillis = nowMillis
+                )
             }
 
             AndroidRoutineAlarmScheduler.EVENT_END -> {
-                val routineName = routine?.name ?: routineId
-                val outcome = controller.applyRoutineEnd(
+                RoutineExecutionHandler.executeEnd(
+                    context = context,
+                    repository = repository,
+                    controller = controller,
                     routineId = routineId,
-                    routineName = routineName,
                     isArabic = isArabic,
-                    timestampMillis = nowMillis
-                )
-                repository.addRoutineLog(outcome.logEntry)
-                if (routine != null) {
-                    val updated = if (routine.isOneTime) {
-                        routine.copy(
-                            isEnabled = false,
-                            lastExecutionResult = outcome.logEntry.note,
-                            lastExecutedAtMillis = nowMillis
-                        )
-                    } else {
-                        routine.copy(
-                            lastExecutionResult = outcome.logEntry.note,
-                            lastExecutedAtMillis = nowMillis
-                        )
-                    }
-                    repository.upsertRoutine(updated)
-                }
-                repository.logEvent(
-                    title = if (isArabic) "انتهاء روتين: $routineName" else "Routine Ended: $routineName",
-                    category = EventCategory.ROUTINE,
                     triggerSource = "Exact Alarm",
-                    result = outcome.logEntry.note,
-                    explanation = outcome.logEntry.note,
-                    relatedRoutineName = routineName
+                    nowMillis = nowMillis
                 )
-                if (outcome.permissionRequired) {
-                    RoutineNotificationHelper.showDndPermissionRequiredNotification(
-                        context = context,
-                        routineName = routineName,
-                        isArabic = isArabic
-                    )
-                }
             }
         }
 

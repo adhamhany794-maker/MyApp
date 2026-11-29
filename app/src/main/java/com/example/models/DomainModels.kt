@@ -23,8 +23,16 @@ data class RuleTrigger(
     val dateLabel: String = "",
     val location: SimulatedLocation = SimulatedLocation.LIBRARY,
     val activity: SimulatedActivity = SimulatedActivity.STUDYING,
-    val summary: String = ""
-)
+    val summary: String = "",
+    val placeName: String = "",
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val radiusMeters: Float = 150f,
+    val geofenceTriggerMode: GeofenceTriggerMode = GeofenceTriggerMode.ON_ARRIVE
+) {
+    val hasRealPlace: Boolean
+        get() = latitude != null && longitude != null
+}
 
 data class RuleCondition(
     val type: ConditionType,

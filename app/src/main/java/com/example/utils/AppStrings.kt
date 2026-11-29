@@ -542,6 +542,32 @@ abstract class AppStrings {
     abstract val debugTestSilent60sBtn: String
     abstract val debugNoNextAlarms: String
     abstract val debugNoLogYet: String
+    abstract val locationPlaceSectionTitle: String
+    abstract val locationTriggerWhenLabel: String
+    abstract val locationModeArrive: String
+    abstract val locationModeLeave: String
+    abstract val locationModeBoth: String
+    abstract val pickOnMapBtn: String
+    abstract val useCurrentLocationBtn: String
+    abstract val locationPlaceNameLabel: String
+    abstract val locationPlaceNameHint: String
+    abstract val locationRadiusLabel: String
+    abstract val locationSelectedCoordsLabel: String
+    abstract val locationNoPlaceSelectedHint: String
+    abstract val locationMapPickerTitle: String
+    abstract val locationMapPickerSubtitle: String
+    abstract val locationMapConfirmBtn: String
+    abstract val locationFetchingCurrentMsg: String
+    abstract val locationFetchFailedMsg: String
+    abstract val locationPlaceRequiredErr: String
+    abstract val locationFinePermDialogTitle: String
+    abstract val locationFinePermDialogBody: String
+    abstract val locationBgPermDialogTitle: String
+    abstract val locationBgPermDialogBody: String
+    abstract val locationPermAllowBtn: String
+    abstract val locationPermKeepTimeBasedBtn: String
+    abstract val locationPermissionDeniedFallbackMsg: String
+    abstract val locationFallbackTimeHint: String
 
     fun priorityTierLabel(priority: Int): String = when {
         priority >= 8 -> priorityHighLabel
@@ -603,8 +629,8 @@ abstract class AppStrings {
             TriggerType.MANUAL -> "تشغيل يدوي"
             TriggerType.FOCUS_STARTED -> "بدء جلسة تركيز"
             TriggerType.FOCUS_ENDED -> "انتهاء جلسة تركيز"
-            TriggerType.LOCATION_ENTERED -> "دخول موقع محاكى"
-            TriggerType.LOCATION_EXITED -> "مغادرة موقع محاكى"
+            TriggerType.LOCATION_ENTERED -> "عند الوصول لمكان"
+            TriggerType.LOCATION_EXITED -> "عند مغادرة مكان"
             TriggerType.ACTIVITY_STARTED -> "بدء نشاط محاكى"
             TriggerType.ACTIVITY_ENDED -> "انتهاء نشاط محاكى"
         }
@@ -1280,6 +1306,32 @@ private object EnglishAppStrings : AppStrings() {
     override val debugTestSilent60sBtn = "Test now (Silent 60s)"
     override val debugNoNextAlarms = "No upcoming scheduled alarms"
     override val debugNoLogYet = "No RoutineLogEntry recorded yet"
+    override val locationPlaceSectionTitle = "Place & Geofence"
+    override val locationTriggerWhenLabel = "Trigger when"
+    override val locationModeArrive = "On Arrive"
+    override val locationModeLeave = "On Leave"
+    override val locationModeBoth = "Both (Arrive & Leave)"
+    override val pickOnMapBtn = "Pick on Map"
+    override val useCurrentLocationBtn = "Use Current Location"
+    override val locationPlaceNameLabel = "Place name"
+    override val locationPlaceNameHint = "e.g., Office, Library, Home"
+    override val locationRadiusLabel = "Radius (meters)"
+    override val locationSelectedCoordsLabel = "Attached place"
+    override val locationNoPlaceSelectedHint = "Tap 'Pick on Map' or 'Use Current Location' to attach a place."
+    override val locationMapPickerTitle = "Pick Place on Map"
+    override val locationMapPickerSubtitle = "Tap or drag the pin on the map, adjust zoom, or center on your current location."
+    override val locationMapConfirmBtn = "Confirm Place"
+    override val locationFetchingCurrentMsg = "Getting current location..."
+    override val locationFetchFailedMsg = "Could not get current location. You can pick a pin on the map."
+    override val locationPlaceRequiredErr = "Please attach a place on the map or use your current location."
+    override val locationFinePermDialogTitle = "Precise location permission"
+    override val locationFinePermDialogBody = "Smart Companion uses your precise location to detect your current place and trigger location-based routines."
+    override val locationBgPermDialogTitle = "Background location permission"
+    override val locationBgPermDialogBody = "To start and end location routines automatically when the app is closed, allow location access all the time on the next screen. If denied, the routine will remain time-based."
+    override val locationPermAllowBtn = "Continue"
+    override val locationPermKeepTimeBasedBtn = "Keep Time-Based"
+    override val locationPermissionDeniedFallbackMsg = "Location permission denied — routine kept time-based."
+    override val locationFallbackTimeHint = "If location permission is denied, this routine stays time-based using your configured schedule."
 }
 
 private object ArabicAppStrings : AppStrings() {
@@ -1764,4 +1816,30 @@ private object ArabicAppStrings : AppStrings() {
     override val debugTestSilent60sBtn = "Test now — اختبار صامت 60 ثانية"
     override val debugNoNextAlarms = "لا توجد منبهات مجدولة قادمة"
     override val debugNoLogYet = "لا يوجد سجل تشغيل بعد"
+    override val locationPlaceSectionTitle = "المكان والنطاق الجغرافي"
+    override val locationTriggerWhenLabel = "توقيت التفعيل"
+    override val locationModeArrive = "عند الوصول"
+    override val locationModeLeave = "عند المغادرة"
+    override val locationModeBoth = "كلاهما"
+    override val pickOnMapBtn = "اختر من الخريطة"
+    override val useCurrentLocationBtn = "استخدم موقعي الحالي"
+    override val locationPlaceNameLabel = "اسم المكان"
+    override val locationPlaceNameHint = "مثال: المكتب، الجامعة، المكتبة"
+    override val locationRadiusLabel = "نطاق التفعيل (متر)"
+    override val locationSelectedCoordsLabel = "المكان المحدد"
+    override val locationNoPlaceSelectedHint = "اضغط «اختر من الخريطة» أو «استخدم موقعي الحالي» لربط مكان بالروتين."
+    override val locationMapPickerTitle = "تحديد المكان على الخريطة"
+    override val locationMapPickerSubtitle = "اضغط أو اسحب على الخريطة لتحريك الدبوس، أو اضبط التكبير أو استخدم موقعك الحالي."
+    override val locationMapConfirmBtn = "تأكيد المكان"
+    override val locationFetchingCurrentMsg = "جاري تحديد موقعك الحالي..."
+    override val locationFetchFailedMsg = "تعذر تحديد موقعك الحالي. يمكنك اختيار النقطة على الخريطة."
+    override val locationPlaceRequiredErr = "يرجى اختيار مكان على الخريطة أو استخدام موقعك الحالي أولاً."
+    override val locationFinePermDialogTitle = "إذن الموقع الدقيق"
+    override val locationFinePermDialogBody = "يحتاج المرافق الذكي إلى إذن الوصول للموقع الدقيق لتحديد مكانك الحالي ورصد دخولك أو مغادرتك للأماكن المحددة في الروتين."
+    override val locationBgPermDialogTitle = "إذن الموقع في الخلفية"
+    override val locationBgPermDialogBody = "لكي يعمل روتين الموقع تلقائياً عند الوصول أو المغادرة حتى عندما يكون التطبيق مغلقاً، اختر «السماح طوال الوقت» في الخطوة التالية. إذا تم الرفض، سيبقى الروتين معتمداً على الوقت."
+    override val locationPermAllowBtn = "متابعة"
+    override val locationPermKeepTimeBasedBtn = "إبقاؤه بالوقت"
+    override val locationPermissionDeniedFallbackMsg = "تم رفض إذن الموقع — سيبقى الروتين مجدولاً حسب الوقت."
+    override val locationFallbackTimeHint = "في حال عدم منح إذن الموقع، سيبقى هذا الروتين معتمداً على الوقت المجدول."
 }

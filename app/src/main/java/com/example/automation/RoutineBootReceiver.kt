@@ -34,6 +34,7 @@ class RoutineBootReceiver : BroadcastReceiver() {
                 val repository = SmartCompanionRepository(db, prefs)
                 val routines = repository.getAllRoutinesOnce()
                 AndroidRoutineAlarmScheduler(appContext).rescheduleAll(routines)
+                AndroidRoutineGeofenceScheduler(appContext).syncGeofences(routines)
             } finally {
                 pendingResult.finish()
             }

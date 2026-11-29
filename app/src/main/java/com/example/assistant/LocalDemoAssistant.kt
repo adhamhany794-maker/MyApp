@@ -391,7 +391,7 @@ class LocalDemoAssistantEngine : CompanionAssistantEngine {
                 minute = startMinute,
                 dayFilter = dayFilter,
                 location = SimulatedLocation.UNIVERSITY,
-                summary = if (isArabic) "الموقع المحاكى: الجامعة" else "Simulated location: University (${dayFilter.label})"
+                summary = if (isArabic) "عند الوصول: الجامعة" else "On arrive: University (${dayFilter.label})"
             )
             isLibraryLocation -> RuleTrigger(
                 type = TriggerType.LOCATION_ENTERED,
@@ -399,7 +399,7 @@ class LocalDemoAssistantEngine : CompanionAssistantEngine {
                 minute = startMinute,
                 dayFilter = dayFilter,
                 location = SimulatedLocation.LIBRARY,
-                summary = if (isArabic) "الموقع المحاكى: المكتبة" else "Simulated location: Library"
+                summary = if (isArabic) "عند الوصول: المكتبة" else "On arrive: Library"
             )
             lower.contains("while i'm studying") || lower.contains("while studying") || lower.contains("أثناء الدراسة") -> RuleTrigger(
                 type = TriggerType.ACTIVITY_STARTED,

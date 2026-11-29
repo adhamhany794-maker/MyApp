@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import com.example.assistant.GeminiAssistantEngine
 import com.example.automation.AndroidRoutineAlarmScheduler
+import com.example.automation.AndroidRoutineGeofenceScheduler
 import com.example.automation.PhoneContactPickerResolver
 import com.example.automation.RoutineNotificationHelper
 import com.example.automation.SharedPreferencesEmergencyBypassBackupStore
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val backupStore = SharedPreferencesRoutineStateBackupStore(applicationContext)
         val bypassBackupStore = SharedPreferencesEmergencyBypassBackupStore(applicationContext)
         val alarmScheduler = AndroidRoutineAlarmScheduler(applicationContext)
+        val geofenceScheduler = AndroidRoutineGeofenceScheduler(applicationContext)
         val viewModel = ViewModelProvider(
             this,
             SmartCompanionViewModel.Factory(
@@ -60,7 +62,8 @@ class MainActivity : ComponentActivity() {
                         contact = contact,
                         starred = starred
                     )
-                }
+                },
+                geofenceScheduler = geofenceScheduler
             )
         )[SmartCompanionViewModel::class.java]
         appViewModel = viewModel

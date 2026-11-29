@@ -8,6 +8,7 @@ import com.example.models.DayFilter
 import com.example.models.EventCategory
 import com.example.models.ExceptionType
 import com.example.models.FocusSessionRecord
+import com.example.models.GeofenceTriggerMode
 import com.example.models.InterruptionType
 import com.example.models.NotificationCategory
 import com.example.models.NotificationStat
@@ -109,6 +110,11 @@ object EntityMappers {
             put("location", trigger.location.name)
             put("activity", trigger.activity.name)
             put("summary", trigger.summary)
+            put("placeName", trigger.placeName)
+            if (trigger.latitude != null) put("latitude", trigger.latitude)
+            if (trigger.longitude != null) put("longitude", trigger.longitude)
+            put("radiusMeters", trigger.radiusMeters.toDouble())
+            put("geofenceTriggerMode", trigger.geofenceTriggerMode.name)
             put("enableDoNotDisturb", enableDoNotDisturb)
             put("isOneTime", isOneTime)
             put("skipDates", JSONArray().apply { skipDates.forEach { put(it) } })
@@ -350,8 +356,24 @@ object EntityMappers {
     private fun parseTrigger(json: String): RuleTrigger {
         return runCatching {
             val obj = JSONObject(json)
+            val parsedType = enumValueOf<TriggerType>(obj.optString("type", TriggerType.SPECIFIC_TIME.name))
+            val defaultMode = if (parsedType == TriggerType.LOCATION_EXITED) {
+                GeofenceTriggerMode.ON_LEAVE
+            } else {
+                GeofenceTriggerMode.ON_ARRIVE
+            }
+            val parsedLat = if (obj.has("latitude") && !obj.isNull("latitude")) {
+                obj.getDouble("latitude")
+            } else {
+                null
+            }
+            val parsedLng = if (obj.has("longitude") && !obj.isNull("longitude")) {
+                obj.getDouble("longitude")
+            } else {
+                null
+            }
             RuleTrigger(
-                type = enumValueOf(obj.optString("type", TriggerType.SPECIFIC_TIME.name)),
+                type = parsedType,
                 hour = obj.optInt("hour", 18),
                 minute = obj.optInt("minute", 0),
                 dayFilter = runCatching {
@@ -364,7 +386,14 @@ object EntityMappers {
                 activity = runCatching {
                     SimulatedActivity.valueOf(obj.optString("activity", SimulatedActivity.STUDYING.name))
                 }.getOrDefault(SimulatedActivity.STUDYING),
-                summary = obj.optString("summary", "")
+                summary = obj.optString("summary", ""),
+                placeName = obj.optString("placeName", ""),
+                latitude = parsedLat,
+                longitude = parsedLng,
+                radiusMeters = obj.optDouble("radiusMeters", 150.0).toFloat().coerceIn(50f, 2000f),
+                geofenceTriggerMode = runCatching {
+                    GeofenceTriggerMode.valueOf(obj.optString("geofenceTriggerMode", defaultMode.name))
+                }.getOrDefault(defaultMode)
             )
         }.getOrDefault(RuleTrigger(type = TriggerType.MANUAL, summary = "Manual activation"))
     }

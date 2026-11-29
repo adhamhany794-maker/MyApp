@@ -40,6 +40,7 @@ import com.example.models.ActionType
 import com.example.models.ConditionType
 import com.example.models.DayFilter
 import com.example.models.ExceptionType
+import com.example.models.GeofenceTriggerMode
 import com.example.models.SimulatedActivity
 import com.example.models.SimulatedLocation
 import com.example.models.SmartProfile
@@ -49,6 +50,7 @@ import com.example.models.TriggerType
 import com.example.ui.components.CompanionCard
 import com.example.ui.components.DurationMinutesSelector
 import com.example.ui.components.ExactTimeEntrySection
+import com.example.ui.components.LocationPlaceSectionCard
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StatusEmerald
 import com.example.utils.AppStrings
@@ -95,6 +97,19 @@ internal fun BuilderWhenSheetCard(
     onAddSkipDateClick: () -> Unit,
     location: SimulatedLocation,
     onLocationChange: (SimulatedLocation) -> Unit,
+    geofenceTriggerMode: GeofenceTriggerMode,
+    onGeofenceTriggerModeChange: (GeofenceTriggerMode) -> Unit,
+    placeName: String,
+    onPlaceNameChange: (String) -> Unit,
+    latitude: Double?,
+    longitude: Double?,
+    radiusMeters: Float,
+    onRadiusMetersChange: (Float) -> Unit,
+    onSelectPresetPlace: (SimulatedLocation, Double, Double, String) -> Unit,
+    onPickOnMapClick: () -> Unit,
+    onUseCurrentLocationClick: () -> Unit,
+    isFetchingCurrentLocation: Boolean,
+    locationErrorText: String?,
     activity: SimulatedActivity,
     onActivityChange: (SimulatedActivity) -> Unit
 ) {
@@ -275,17 +290,23 @@ internal fun BuilderWhenSheetCard(
         }
 
         if (triggerType in listOf(TriggerType.LOCATION_ENTERED, TriggerType.LOCATION_EXITED)) {
-            Text(strings.simLocationTitle, style = MaterialTheme.typography.labelLarge)
-            Spacer(Modifier.height(6.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SimulatedLocation.entries.forEach { loc ->
-                    FilterChip(
-                        selected = location == loc,
-                        onClick = { onLocationChange(loc) },
-                        label = { Text(strings.locationLabel(loc)) }
-                    )
-                }
-            }
+            LocationPlaceSectionCard(
+                strings = strings,
+                geofenceTriggerMode = geofenceTriggerMode,
+                onGeofenceTriggerModeChange = onGeofenceTriggerModeChange,
+                placeName = placeName,
+                onPlaceNameChange = onPlaceNameChange,
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = radiusMeters,
+                onRadiusMetersChange = onRadiusMetersChange,
+                selectedPresetLocation = location,
+                onSelectPresetPlace = onSelectPresetPlace,
+                onPickOnMapClick = onPickOnMapClick,
+                onUseCurrentLocationClick = onUseCurrentLocationClick,
+                isFetchingCurrentLocation = isFetchingCurrentLocation,
+                locationErrorText = locationErrorText
+            )
         }
 
         if (triggerType in listOf(TriggerType.ACTIVITY_STARTED, TriggerType.ACTIVITY_ENDED)) {

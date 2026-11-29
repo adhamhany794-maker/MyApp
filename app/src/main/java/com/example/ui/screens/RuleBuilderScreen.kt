@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,9 +45,11 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,12 +61,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.automation.CurrentLocationFetcher
+import com.example.automation.LocationPermissionFallbackResolver
 import com.example.automation.RoutineAlarmCalculator
+import com.example.automation.RoutineGeofenceMapper
 import com.example.models.ActionType
 import com.example.models.ConditionType
 import com.example.models.ConflictResolutionPolicy
 import com.example.models.DayFilter
 import com.example.models.ExceptionType
+import com.example.models.GeofenceTriggerMode
 import com.example.models.RuleAction
 import com.example.models.RuleCondition
 import com.example.models.RuleException
@@ -75,8 +84,11 @@ import com.example.models.TimeWindow
 import com.example.models.TriggerType
 import com.example.simulation.AutomationSimulationEngine
 import com.example.simulation.SimulationEvent
+import com.example.ui.components.BackgroundLocationRationaleDialog
 import com.example.ui.components.CompanionCard
 import com.example.ui.components.FeatureExplanationDialog
+import com.example.ui.components.FineLocationRationaleDialog
+import com.example.ui.components.MapPlacePickerDialog
 import com.example.ui.components.ScreenIntroHeader
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
@@ -88,17 +100,25 @@ import com.example.utils.RoutineTimeInputValidator
 import com.example.utils.TimeUtils
 import com.example.viewmodels.SmartCompanionUiState
 import com.example.viewmodels.SmartCompanionViewModel
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import kotlin.math.roundToInt
 
 private enum class BuilderStepSheet {
     WHEN,
     ONLY_IF,
     DO_THIS,
     EXCEPT
+}
+
+private enum class PendingLocationAction {
+    USE_CURRENT_LOCATION,
+    MAP_CENTER_CURRENT_LOCATION,
+    SAVE_ROUTINE
 }
 
 @Stable
@@ -126,6 +146,24 @@ private class RuleBuilderFormState(
     var dayFilter by mutableStateOf(initial?.trigger?.dayFilter ?: DayFilter.WEEKDAYS)
     var location by mutableStateOf(initial?.trigger?.location ?: SimulatedLocation.LIBRARY)
     var activity by mutableStateOf(initial?.trigger?.activity ?: SimulatedActivity.STUDYING)
+    var placeName by mutableStateOf(initial?.trigger?.placeName ?: "")
+    var latitude by mutableStateOf(initial?.trigger?.latitude)
+    var longitude by mutableStateOf(initial?.trigger?.longitude)
+    var radiusMeters by mutableFloatStateOf(initial?.trigger?.radiusMeters ?: RoutineGeofenceMapper.DEFAULT_RADIUS_METERS)
+    var geofenceTriggerMode by mutableStateOf(
+        initial?.trigger?.geofenceTriggerMode ?: if (initial?.trigger?.type == TriggerType.LOCATION_EXITED) {
+            GeofenceTriggerMode.ON_LEAVE
+        } else {
+            GeofenceTriggerMode.ON_ARRIVE
+        }
+    )
+    var showMapPickerDialog by mutableStateOf(false)
+    var isFetchingCurrentLocation by mutableStateOf(false)
+    var locationErrorText by mutableStateOf<String?>(null)
+    var showFineLocationRationaleDialog by mutableStateOf(false)
+    var showBackgroundLocationRationaleDialog by mutableStateOf(false)
+    var pendingLocationAction by mutableStateOf<PendingLocationAction?>(null)
+    var mapLocationCallback by mutableStateOf<((Double, Double) -> Unit)?>(null)
 
     private val parsedInitialEnd = initial?.scheduleEndTime?.let {
         RoutineTimeInputValidator.parseStoredClock(it)
@@ -198,6 +236,7 @@ fun RuleBuilderScreen(
     }
 
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
 
     BackHandler(enabled = form.activeSheet != null) {
@@ -217,6 +256,12 @@ fun RuleBuilderScreen(
         strings.dayFilterLabel(form.dayFilter)
     }
     val extraWinSummary = if (form.extraTimeWindows.isNotEmpty()) " (+${form.extraTimeWindows.size})" else ""
+    val locationModeSummary = when (form.geofenceTriggerMode) {
+        GeofenceTriggerMode.ON_ARRIVE -> strings.locationModeArrive
+        GeofenceTriggerMode.ON_LEAVE -> strings.locationModeLeave
+        GeofenceTriggerMode.BOTH -> strings.locationModeBoth
+    }
+    val placeDisplayLabel = form.placeName.ifBlank { strings.locationLabel(form.location) }
     val triggerSummary = when (form.triggerType) {
         TriggerType.SPECIFIC_TIME ->
             "$daysDisplaySummary • $chosenTimeRangeText$extraWinSummary"
@@ -226,10 +271,8 @@ fun RuleBuilderScreen(
         TriggerType.MANUAL -> strings.triggerTypeLabel(TriggerType.MANUAL)
         TriggerType.FOCUS_STARTED -> strings.triggerTypeLabel(TriggerType.FOCUS_STARTED)
         TriggerType.FOCUS_ENDED -> strings.triggerTypeLabel(TriggerType.FOCUS_ENDED)
-        TriggerType.LOCATION_ENTERED ->
-            "${strings.triggerTypeLabel(TriggerType.LOCATION_ENTERED)}: ${strings.locationLabel(form.location)}"
-        TriggerType.LOCATION_EXITED ->
-            "${strings.triggerTypeLabel(TriggerType.LOCATION_EXITED)}: ${strings.locationLabel(form.location)}"
+        TriggerType.LOCATION_ENTERED, TriggerType.LOCATION_EXITED ->
+            "$locationModeSummary: $placeDisplayLabel (${form.radiusMeters.roundToInt()}m)"
         TriggerType.ACTIVITY_STARTED ->
             "${strings.triggerTypeLabel(TriggerType.ACTIVITY_STARTED)}: ${strings.activityLabel(form.activity)}"
         TriggerType.ACTIVITY_ENDED ->
@@ -296,7 +339,12 @@ fun RuleBuilderScreen(
                 dayFilter = form.dayFilter,
                 location = form.location,
                 activity = form.activity,
-                summary = triggerSummary
+                summary = triggerSummary,
+                placeName = form.placeName.trim(),
+                latitude = form.latitude,
+                longitude = form.longitude,
+                radiusMeters = form.radiusMeters,
+                geofenceTriggerMode = form.geofenceTriggerMode
             ),
             conditions = conditions,
             actions = actions,
@@ -329,13 +377,120 @@ fun RuleBuilderScreen(
         } else {
             null
         }
-        val combinedTimeErr = timeErr ?: focusErr
+        val locationErr = if (RoutineGeofenceMapper.isLocationTrigger(form.triggerType) &&
+            (form.latitude == null || form.longitude == null)
+        ) {
+            form.locationErrorText = strings.locationPlaceRequiredErr
+            strings.locationPlaceRequiredErr
+        } else {
+            null
+        }
+        val combinedTimeErr = timeErr ?: focusErr ?: locationErr
         if (combinedTimeErr != null) return combinedTimeErr
         if (form.name.isBlank()) return strings.errRuleNameRequired
         if (form.selectedActionTypes.isEmpty() && !form.enableDoNotDisturb) {
             return strings.errRuleActionRequired
         }
         return null
+    }
+
+    fun completeSaveRoutine(routine: SmartRoutine) {
+        if (RoutineAlarmCalculator.isTimeSchedulable(routine) || form.startImmediately) {
+            onRequestNotificationPermission()
+        }
+        viewModel.saveRoutine(
+            routine = routine,
+            startImmediately = form.startImmediately
+        )
+        onSaved()
+    }
+
+    fun fallbackToTimeBasedRoutine(andSave: Boolean) {
+        form.triggerType = TriggerType.SPECIFIC_TIME
+        form.locationErrorText = null
+        form.sheetValidationError = null
+        form.validationError = null
+        form.testResultText = strings.locationPermissionDeniedFallbackMsg
+        if (andSave) {
+            val fallbackCandidate = LocationPermissionFallbackResolver.applyPermissionDeniedFallback(
+                buildCandidateRoutine()
+            )
+            completeSaveRoutine(fallbackCandidate)
+        }
+    }
+
+    fun fetchCurrentCoordinatesIntoForm(onCoordsReady: ((Double, Double) -> Unit)? = null) {
+        form.isFetchingCurrentLocation = true
+        form.locationErrorText = null
+        coroutineScope.launch {
+            val coords = CurrentLocationFetcher.fetchCurrentCoordinates(context)
+            form.isFetchingCurrentLocation = false
+            if (coords != null) {
+                if (onCoordsReady != null) {
+                    onCoordsReady(coords.first, coords.second)
+                } else {
+                    form.latitude = coords.first
+                    form.longitude = coords.second
+                    if (form.placeName.isBlank()) {
+                        form.placeName = String.format(Locale.US, "%.4f, %.4f", coords.first, coords.second)
+                    }
+                    form.locationErrorText = null
+                    form.sheetValidationError = null
+                    form.validationError = null
+                }
+            } else {
+                form.locationErrorText = strings.locationFetchFailedMsg
+            }
+        }
+    }
+
+    val backgroundLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = form.pendingLocationAction
+        form.pendingLocationAction = null
+        if (granted) {
+            if (action == PendingLocationAction.SAVE_ROUTINE) {
+                completeSaveRoutine(buildCandidateRoutine())
+            }
+        } else {
+            fallbackToTimeBasedRoutine(andSave = action == PendingLocationAction.SAVE_ROUTINE)
+        }
+    }
+
+    val fineLocationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = form.pendingLocationAction
+        if (!granted) {
+            form.pendingLocationAction = null
+            form.mapLocationCallback = null
+            fallbackToTimeBasedRoutine(andSave = action == PendingLocationAction.SAVE_ROUTINE)
+            return@rememberLauncherForActivityResult
+        }
+        when (action) {
+            PendingLocationAction.USE_CURRENT_LOCATION -> {
+                form.pendingLocationAction = null
+                fetchCurrentCoordinatesIntoForm()
+            }
+            PendingLocationAction.MAP_CENTER_CURRENT_LOCATION -> {
+                form.pendingLocationAction = null
+                val cb = form.mapLocationCallback
+                form.mapLocationCallback = null
+                fetchCurrentCoordinatesIntoForm(cb)
+            }
+            PendingLocationAction.SAVE_ROUTINE -> {
+                if (LocationPermissionFallbackResolver.needsBackgroundLocation() &&
+                    !LocationPermissionFallbackResolver.hasBackgroundLocationPermission(context)
+                ) {
+                    form.showBackgroundLocationRationaleDialog = true
+                } else {
+                    form.pendingLocationAction = null
+                    completeSaveRoutine(buildCandidateRoutine())
+                }
+            }
+            null -> Unit
+        }
     }
 
     val currentSheet = form.activeSheet
@@ -346,7 +501,15 @@ fun RuleBuilderScreen(
             strings = strings,
             is24Hour = is24Hour,
             profiles = state.profiles,
-            chosenTimeRangeText = chosenTimeRangeText
+            chosenTimeRangeText = chosenTimeRangeText,
+            onRequestCurrentLocation = {
+                if (LocationPermissionFallbackResolver.hasFineLocationPermission(context)) {
+                    fetchCurrentCoordinatesIntoForm()
+                } else {
+                    form.pendingLocationAction = PendingLocationAction.USE_CURRENT_LOCATION
+                    form.showFineLocationRationaleDialog = true
+                }
+            }
         )
     } else {
         LazyColumn(
@@ -486,14 +649,21 @@ fun RuleBuilderScreen(
                                 return@Button
                             }
                             val candidate = buildCandidateRoutine()
-                            if (RoutineAlarmCalculator.isTimeSchedulable(candidate) || form.startImmediately) {
-                                onRequestNotificationPermission()
+                            if (RoutineGeofenceMapper.isLocationTrigger(candidate.trigger.type)) {
+                                if (!LocationPermissionFallbackResolver.hasFineLocationPermission(context)) {
+                                    form.pendingLocationAction = PendingLocationAction.SAVE_ROUTINE
+                                    form.showFineLocationRationaleDialog = true
+                                    return@Button
+                                }
+                                if (LocationPermissionFallbackResolver.needsBackgroundLocation() &&
+                                    !LocationPermissionFallbackResolver.hasBackgroundLocationPermission(context)
+                                ) {
+                                    form.pendingLocationAction = PendingLocationAction.SAVE_ROUTINE
+                                    form.showBackgroundLocationRationaleDialog = true
+                                    return@Button
+                                }
                             }
-                            viewModel.saveRoutine(
-                                routine = candidate,
-                                startImmediately = form.startImmediately
-                            )
-                            onSaved()
+                            completeSaveRoutine(candidate)
                         },
                         shape = RoundedCornerShape(20.dp),
                         modifier = Modifier
@@ -603,6 +773,74 @@ fun RuleBuilderScreen(
             DatePicker(state = datePickerState)
         }
     }
+
+    if (form.showMapPickerDialog) {
+        MapPlacePickerDialog(
+            strings = strings,
+            initialLatitude = form.latitude ?: 24.7136,
+            initialLongitude = form.longitude ?: 46.6753,
+            initialPlaceName = form.placeName,
+            radiusMeters = form.radiusMeters,
+            onRequestCurrentLocation = { callback ->
+                if (LocationPermissionFallbackResolver.hasFineLocationPermission(context)) {
+                    fetchCurrentCoordinatesIntoForm(callback)
+                } else {
+                    form.mapLocationCallback = callback
+                    form.pendingLocationAction = PendingLocationAction.MAP_CENTER_CURRENT_LOCATION
+                    form.showFineLocationRationaleDialog = true
+                }
+            },
+            onConfirm = { lat, lng, pickedName ->
+                form.latitude = lat
+                form.longitude = lng
+                form.placeName = pickedName
+                form.locationErrorText = null
+                form.sheetValidationError = null
+                form.validationError = null
+                form.showMapPickerDialog = false
+            },
+            onDismiss = { form.showMapPickerDialog = false }
+        )
+    }
+
+    if (form.showFineLocationRationaleDialog) {
+        FineLocationRationaleDialog(
+            onConfirmAllow = {
+                form.showFineLocationRationaleDialog = false
+                fineLocationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+            },
+            onDismissKeepTimeBased = {
+                val action = form.pendingLocationAction
+                form.showFineLocationRationaleDialog = false
+                form.pendingLocationAction = null
+                form.mapLocationCallback = null
+                fallbackToTimeBasedRoutine(andSave = action == PendingLocationAction.SAVE_ROUTINE)
+            }
+        )
+    }
+
+    if (form.showBackgroundLocationRationaleDialog) {
+        BackgroundLocationRationaleDialog(
+            onConfirmAllow = {
+                form.showBackgroundLocationRationaleDialog = false
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    backgroundLocationPermissionLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                } else {
+                    val action = form.pendingLocationAction
+                    form.pendingLocationAction = null
+                    if (action == PendingLocationAction.SAVE_ROUTINE) {
+                        completeSaveRoutine(buildCandidateRoutine())
+                    }
+                }
+            },
+            onDismissKeepTimeBased = {
+                val action = form.pendingLocationAction
+                form.showBackgroundLocationRationaleDialog = false
+                form.pendingLocationAction = null
+                fallbackToTimeBasedRoutine(andSave = action == PendingLocationAction.SAVE_ROUTINE)
+            }
+        )
+    }
 }
 
 @Composable
@@ -612,7 +850,8 @@ private fun RuleBuilderActiveSheetView(
     strings: AppStrings,
     is24Hour: Boolean,
     profiles: List<SmartProfile>,
-    chosenTimeRangeText: String
+    chosenTimeRangeText: String,
+    onRequestCurrentLocation: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -625,7 +864,16 @@ private fun RuleBuilderActiveSheetView(
                     strings = strings,
                     is24Hour = is24Hour,
                     triggerType = form.triggerType,
-                    onTriggerTypeChange = { form.triggerType = it },
+                    onTriggerTypeChange = { newType ->
+                        form.triggerType = newType
+                        if (newType == TriggerType.LOCATION_ENTERED && form.geofenceTriggerMode == GeofenceTriggerMode.ON_LEAVE) {
+                            form.geofenceTriggerMode = GeofenceTriggerMode.ON_ARRIVE
+                        } else if (newType == TriggerType.LOCATION_EXITED) {
+                            form.geofenceTriggerMode = GeofenceTriggerMode.ON_LEAVE
+                        }
+                        form.locationErrorText = null
+                        form.sheetValidationError = null
+                    },
                     dayFilter = form.dayFilter,
                     onDayFilterChange = { form.dayFilter = it },
                     customDays = form.customDays,
@@ -768,6 +1016,33 @@ private fun RuleBuilderActiveSheetView(
                     onAddSkipDateClick = { form.showSkipDatePicker = true },
                     location = form.location,
                     onLocationChange = { form.location = it },
+                    geofenceTriggerMode = form.geofenceTriggerMode,
+                    onGeofenceTriggerModeChange = { mode ->
+                        form.geofenceTriggerMode = mode
+                        form.triggerType = when (mode) {
+                            GeofenceTriggerMode.ON_ARRIVE, GeofenceTriggerMode.BOTH -> TriggerType.LOCATION_ENTERED
+                            GeofenceTriggerMode.ON_LEAVE -> TriggerType.LOCATION_EXITED
+                        }
+                    },
+                    placeName = form.placeName,
+                    onPlaceNameChange = { form.placeName = it },
+                    latitude = form.latitude,
+                    longitude = form.longitude,
+                    radiusMeters = form.radiusMeters,
+                    onRadiusMetersChange = { form.radiusMeters = it },
+                    onSelectPresetPlace = { preset, lat, lng, label ->
+                        form.location = preset
+                        form.latitude = lat
+                        form.longitude = lng
+                        form.placeName = label
+                        form.locationErrorText = null
+                        form.sheetValidationError = null
+                        form.validationError = null
+                    },
+                    onPickOnMapClick = { form.showMapPickerDialog = true },
+                    onUseCurrentLocationClick = onRequestCurrentLocation,
+                    isFetchingCurrentLocation = form.isFetchingCurrentLocation,
+                    locationErrorText = form.locationErrorText,
                     activity = form.activity,
                     onActivityChange = { form.activity = it }
                 )
@@ -856,12 +1131,16 @@ private fun RuleBuilderActiveSheetView(
                 Button(
                     onClick = {
                         val err = when (activeSheet) {
-                            BuilderStepSheet.WHEN ->
-                                if (form.triggerType in listOf(TriggerType.SPECIFIC_TIME, TriggerType.DATE_AND_TIME)) {
+                            BuilderStepSheet.WHEN -> when {
+                                form.triggerType in listOf(TriggerType.SPECIFIC_TIME, TriggerType.DATE_AND_TIME) ->
                                     form.startTimeError ?: form.endTimeError
-                                } else {
-                                    null
+                                RoutineGeofenceMapper.isLocationTrigger(form.triggerType) &&
+                                    (form.latitude == null || form.longitude == null) -> {
+                                    form.locationErrorText = strings.locationPlaceRequiredErr
+                                    strings.locationPlaceRequiredErr
                                 }
+                                else -> null
+                            }
                             BuilderStepSheet.DO_THIS ->
                                 if (ActionType.START_FOCUS_SESSION in form.selectedActionTypes) form.focusDurationError else null
                             else -> null

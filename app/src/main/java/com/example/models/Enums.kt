@@ -52,8 +52,8 @@ enum class TriggerType(val displayName: String) {
     MANUAL("Manual Activation"),
     FOCUS_STARTED("Focus Session Started"),
     FOCUS_ENDED("Focus Session Ended"),
-    LOCATION_ENTERED("Simulated Location Entered"),
-    LOCATION_EXITED("Simulated Location Exited"),
+    LOCATION_ENTERED("Location Arrived"),
+    LOCATION_EXITED("Location Left"),
     ACTIVITY_STARTED("Simulated Activity Started"),
     ACTIVITY_ENDED("Simulated Activity Ended")
 }
@@ -152,5 +152,11 @@ enum class RoutineLogEventType {
 enum class RepeatCallScope {
     EVERYONE,
     SELECTED_PEOPLE
+}
+
+enum class GeofenceTriggerMode {
+    ON_ARRIVE,
+    ON_LEAVE,
+    BOTH
 }
 

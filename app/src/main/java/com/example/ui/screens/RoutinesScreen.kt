@@ -71,7 +71,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.automation.RoutineAlarmCalculator
+import com.example.models.GeofenceTriggerMode
 import com.example.models.SmartRoutine
+import com.example.models.TriggerType
 import com.example.ui.components.ActiveStatusPill
 import com.example.ui.components.CompanionCard
 import com.example.ui.components.ConfirmActionDialog
@@ -571,7 +573,17 @@ fun RoutinesScreen(
             }
             val extraWindowsCount = routine.extraTimeWindows.size
             val windowsSuffix = if (extraWindowsCount > 0) " (+$extraWindowsCount)" else ""
-            val triggerLabel = "${strings.triggerTypeLabel(routine.trigger.type)} • $triggerTimeDisplay$windowsSuffix ($daysDisplay)"
+            val triggerLabel = if (routine.trigger.type == TriggerType.LOCATION_ENTERED || routine.trigger.type == TriggerType.LOCATION_EXITED) {
+                val placeLabel = routine.trigger.placeName.ifBlank { strings.locationLabel(routine.trigger.location) }
+                val modePrefix = when (routine.trigger.geofenceTriggerMode) {
+                    GeofenceTriggerMode.ON_ARRIVE -> strings.locationModeArrive
+                    GeofenceTriggerMode.ON_LEAVE -> strings.locationModeLeave
+                    GeofenceTriggerMode.BOTH -> strings.locationModeBoth
+                }
+                "$modePrefix • $placeLabel (${routine.trigger.radiusMeters.toInt()}m)"
+            } else {
+                "${strings.triggerTypeLabel(routine.trigger.type)} • $triggerTimeDisplay$windowsSuffix ($daysDisplay)"
+            }
             val mainAction = routine.actions.firstOrNull()?.let { strings.actionTypeLabel(it.type) } ?: "-"
             var menuExpanded by remember { mutableStateOf(false) }
 

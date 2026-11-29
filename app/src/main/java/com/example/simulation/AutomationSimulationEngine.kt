@@ -5,6 +5,7 @@ import com.example.models.ConditionType
 import com.example.models.ConflictResolutionPolicy
 import com.example.models.DayFilter
 import com.example.models.ExceptionType
+import com.example.models.GeofenceTriggerMode
 import com.example.models.InterruptionDecision
 import com.example.models.InterruptionType
 import com.example.models.PriorityContact
@@ -394,12 +395,16 @@ class AutomationSimulationEngine {
                 timeMatch || dayOnlyMatch
             }
             is SimulationEvent.LocationEntered ->
-                t.type == TriggerType.LOCATION_ENTERED &&
+                (t.type == TriggerType.LOCATION_ENTERED ||
+                    (t.type == TriggerType.LOCATION_EXITED && t.geofenceTriggerMode == GeofenceTriggerMode.BOTH)) &&
                     (t.location.displayName.equals(event.locationName, ignoreCase = true) ||
+                        t.placeName.equals(event.locationName, ignoreCase = true) ||
                         context.customLocationName.equals(event.locationName, ignoreCase = true))
             is SimulationEvent.LocationExited ->
-                t.type == TriggerType.LOCATION_EXITED &&
-                    t.location.displayName.equals(event.locationName, ignoreCase = true)
+                (t.type == TriggerType.LOCATION_EXITED ||
+                    (t.type == TriggerType.LOCATION_ENTERED && t.geofenceTriggerMode == GeofenceTriggerMode.BOTH)) &&
+                    (t.location.displayName.equals(event.locationName, ignoreCase = true) ||
+                        t.placeName.equals(event.locationName, ignoreCase = true))
             is SimulationEvent.ActivityStarted ->
                 t.type == TriggerType.ACTIVITY_STARTED &&
                     t.activity.displayName.equals(event.activityName, ignoreCase = true)
